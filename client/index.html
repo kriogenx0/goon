@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GOON</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    #renderCanvas {
+      width: 100%; height: 100%; display: block; touch-action: none; outline: none;
+    }
+    #overlay {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(0,0,0,0.82);
+      color: #fff; font-family: monospace; z-index: 10; gap: 0;
+      cursor: pointer;
+      transition: opacity 0.5s ease, visibility 0.5s ease;
+      opacity: 1; visibility: visible;
+    }
+    #overlay h1 { font-size: 52px; letter-spacing: 10px; color: #e33; margin-bottom: 10px; }
+    #overlay .subtitle { font-size: 16px; color: #ddd; margin-bottom: 28px; }
+    #overlay .click-hint { font-size: 20px; color: #fff; margin-bottom: 32px; animation: pulse 1.5s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:0.4 } }
+    #overlay .controls { font-size: 13px; color: #aaa; line-height: 2; text-align: left; }
+    #overlay .controls .section { color: #ccc; margin-top: 8px; font-size: 14px; }
+    #overlay .controls .bind { padding-left: 20px; }
+    #overlay .controls .bind span { color: #f0c060; font-weight: bold; display: inline-block; width: 130px; }
+    #overlay.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+    #connecting {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      background: rgba(0,0,0,0.6); color: #ffd; font-family: monospace;
+      font-size: 13px; padding: 4px 12px; border-radius: 4px; z-index: 20; display: none;
+    }
+    #error-log {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      max-height: 200px; overflow-y: auto;
+      background: rgba(10, 0, 0, 0.90);
+      font-family: monospace; font-size: 12px; line-height: 1.5;
+      padding: 8px 12px 4px; z-index: 200;
+      border-top: 2px solid #c33;
+      display: none;
+      box-sizing: border-box;
+    }
+    #error-log .err-line { color: #ff7777; margin-bottom: 2px; white-space: pre-wrap; word-break: break-all; }
+    #error-log .err-ts { color: #666; margin-right: 6px; }
+    #error-log .err-hint { color: #555; font-size: 10px; text-align: right; margin-top: 2px; }
+    .mode-btn {
+      font-family: monospace; font-size: 13px; padding: 7px 18px;
+      background: rgba(255,255,255,0.08); color: #ccc;
+      border: 1px solid rgba(255,255,255,0.2); border-radius: 4px;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .mode-btn:hover  { background: rgba(255,255,255,0.18); color: #fff; }
+    .mode-btn.active { background: rgba(230,60,60,0.5); color: #fff; border-color: #e33; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <canvas id="renderCanvas" tabindex="0"></canvas>
+  <div id="overlay">
+    <h1>GOON</h1>
+    <div class="subtitle">Map: Verdugo</div>
+
+    <!-- Mode selector — only shown before a mode is chosen -->
+    <div id="modeSelector" style="display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap;justify-content:center">
+      <button onclick="selectMode('tdm')"      id="btn_tdm"     class="mode-btn">Team Deathmatch</button>
+      <button onclick="selectMode('dm')"       id="btn_dm"      class="mode-btn">Deathmatch</button>
+      <button onclick="selectMode('br')"       id="btn_br"      class="mode-btn">BR Solo</button>
+      <button onclick="selectMode('squads')"   id="btn_squads"  class="mode-btn">BR Squads</button>
+      <button onclick="selectMode('range')"    id="btn_range"   class="mode-btn">Shooting Range</button>
+    </div>
+
+    <div class="controls">
+      <div class="section">Movement</div>
+      <div class="bind"><span>W A S D</span> Move</div>
+      <div class="bind"><span>Shift</span> Sprint</div>
+      <div class="bind"><span>Space</span> Jump</div>
+      <div class="bind"><span>C / Ctrl</span> Crouch</div>
+
+      <div class="section">Combat</div>
+      <div class="bind"><span>Left Click</span> Fire</div>
+      <div class="bind"><span>Right Click</span> ADS</div>
+      <div class="bind"><span>R</span> Reload</div>
+      <div class="bind"><span>Hold F</span> Load bullet into mag</div>
+
+      <div class="section">Weapons</div>
+      <div class="bind"><span>1 – 9</span> Select weapon slot</div>
+      <div class="bind"><span>Q / Scroll</span> Cycle weapons</div>
+
+      <div class="section">Other</div>
+      <div class="bind"><span>E</span> Pick up weapon</div>
+      <div class="bind"><span>M (hold)</span> Full map</div>
+      <div class="bind"><span>Tab</span> Scoreboard</div>
+      <div class="bind"><span>Esc</span> Menu</div>
+    </div>
+  </div>
+  <div id="connecting">Connecting...</div>
+  <div id="error-log"><div class="err-hint">` to close</div></div>
+  <script>
+    const _currentMode = new URLSearchParams(window.location.search).get('mode');
+    if (_currentMode) {
+      // Game is starting — hide overlay via CSS class (Game.ts manages it from here)
+      document.getElementById('overlay').classList.add('hidden');
+    }
+
+    function selectMode(mode) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('mode', mode === 'game' ? 'br' : mode);
+      window.location.href = url.toString();
+    }
+  </script>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

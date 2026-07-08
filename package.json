@@ -1,0 +1,24 @@
+{
+  "private": true,
+  "workspaces": [
+    "shared",
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm:dev:client\" \"npm:dev:server\"",
+    "dev:client": "npm run dev -w client",
+    "dev:server": "npm run dev -w server",
+    "test": "vitest run tests/",
+    "test:watch": "vitest tests/",
+    "test:browser": "playwright test --config playwright.config.ts",
+    "test:browser:ui": "playwright test --config playwright.config.ts --ui",
+    "build": "npm run build -w server && npm run build -w client"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.0",
+    "concurrently": "^8.2.2",
+    "typescript": "^5.4.5",
+    "vitest": "^1.6.1"
+  }
+}

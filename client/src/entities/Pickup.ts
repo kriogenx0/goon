@@ -1,0 +1,145 @@
+import { Scene, MeshBuilder, StandardMaterial, Color3, Mesh, Vector3, TransformNode, Animation, AbstractMesh } from "@babylonjs/core";
+import { PickupSchema, WEAPONS } from "goon-shared";
+import { AssetManager } from "../scene/AssetManager";
+
+export class Pickup {
+  root: TransformNode;
+  label: string; // shown in the HUD prompt when player is nearby
+  private mesh: Mesh;
+  private id: string;
+  private bobOffset: number;
+
+  constructor(scene: Scene, schema: PickupSchema, index: number) {
+    this.id = schema.id;
+    this.bobOffset = index * 0.4;
+    this.root = new TransformNode(`pickup_${schema.id}`, scene);
+    this.root.position.set(schema.x, schema.y + 0.3, schema.z);
+
+    // Build a human-readable label
+    if (schema.kind === "weapon") {
+      const def = WEAPONS.find(w => w.ammoType === schema.weaponType);
+      this.label = def ? def.displayName : schema.weaponType;
+    } else if (schema.kind === "magazine") {
+      this.label = `${schema.weaponType} magazine`;
+    } else if (schema.kind === "loose_bullets") {
+      this.label = `${schema.quantity} ${schema.weaponType} rounds`;
+    } else if (schema.kind === "healthkit") {
+      this.label = `Health Kit (+${schema.quantity})`;
+    } else if (schema.kind === "armor") {
+      this.label = `Armor (+${schema.quantity})`;
+    } else if (schema.kind === "powerup_sprint") {
+      this.label = "Double Sprint (30s)";
+    } else if (schema.kind === "powerup_firerate") {
+      this.label = "Rapid Fire (30s)";
+    } else {
+      this.label = schema.kind;
+    }
+
+    const mat = new StandardMaterial(`pickupMat_${schema.id}`, scene);
+
+    if (schema.kind === "weapon") {
+      this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.5, height: 0.1, depth: 0.18 }, scene);
+      mat.emissiveColor = new Color3(0.3, 0.6, 0.3);
+      mat.diffuseColor  = new Color3(0.2, 0.5, 0.2);
+    } else if (schema.kind === "magazine") {
+      this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.06, height: 0.14, depth: 0.03 }, scene);
+      mat.emissiveColor = new Color3(0.6, 0.6, 0.1);
+      mat.diffuseColor  = new Color3(0.5, 0.5, 0.1);
+    } else if (schema.kind === "healthkit") {
+      this.mesh = MeshBuilder.CreateCylinder(`pickup_mesh_${schema.id}`, { height: 0.20, diameter: 0.14, tessellation: 12 }, scene);
+      mat.emissiveColor = new Color3(0.8, 0.1, 0.1);
+      mat.diffuseColor  = new Color3(0.7, 0.1, 0.1);
+      // Try loading the can GLB model
+      this.tryLoadPropModel(scene, "healthkit_can", 0.002);
+    } else if (schema.kind === "armor") {
+      this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.20, height: 0.24, depth: 0.06 }, scene);
+      mat.emissiveColor = new Color3(0.1, 0.4, 0.8);
+      mat.diffuseColor  = new Color3(0.1, 0.3, 0.7);
+    } else if (schema.kind === "powerup_sprint") {
+      // Bright cyan star-shaped powerup
+      this.mesh = MeshBuilder.CreateSphere(`pickup_mesh_${schema.id}`, { diameter: 0.30, segments: 8 }, scene);
+      mat.emissiveColor = new Color3(0.0, 0.8, 1.0);
+      mat.diffuseColor  = new Color3(0.0, 0.6, 0.9);
+      this.label = "⚡ Double Sprint (30s)";
+    } else if (schema.kind === "powerup_firerate") {
+      this.mesh = MeshBuilder.CreateSphere(`pickup_mesh_${schema.id}`, { diameter: 0.30, segments: 8 }, scene);
+      mat.emissiveColor = new Color3(1.0, 0.4, 0.0);
+      mat.diffuseColor  = new Color3(0.9, 0.3, 0.0);
+      this.label = "🔥 Rapid Fire (30s)";
+    } else if (schema.kind === "powerup_jump") {
+      this.mesh = MeshBuilder.CreateSphere(`pickup_mesh_${schema.id}`, { diameter: 0.30, segments: 8 }, scene);
+      mat.emissiveColor = new Color3(0.7, 0.0, 1.0);
+      mat.diffuseColor  = new Color3(0.5, 0.0, 0.9);
+      this.label = "🚀 Super Jump (30s)";
+    } else {
+      this.mesh = MeshBuilder.CreateSphere(`pickup_mesh_${schema.id}`, { diameter: 0.10, segments: 8 }, scene);
+      mat.emissiveColor = new Color3(0.8, 0.5, 0.1);
+      mat.diffuseColor  = new Color3(0.7, 0.4, 0.1);
+    }
+
+    mat.disableLighting = false;
+    this.mesh.material = mat;
+    this.mesh.parent = this.root;
+
+    // Slow spin animation
+    const anim = new Animation(
+      `pickup_spin_${schema.id}`,
+      "rotation.y",
+      30,
+      Animation.ANIMATIONTYPE_FLOAT,
+      Animation.ANIMATIONLOOPMODE_CYCLE,
+    );
+    anim.setKeys([
+      { frame: 0, value: 0 },
+      { frame: 300, value: Math.PI * 2 },
+    ]);
+    this.root.animations = [anim];
+    scene.beginAnimation(this.root, 0, 300, true);
+
+    // For weapon pickups: try to load the GLTF model and swap it in
+    if (schema.kind === "weapon") {
+      const def = WEAPONS.find(w => w.ammoType === schema.weaponType);
+      if (def) this.tryLoadWeaponModel(scene, def.name);
+    }
+  }
+
+  private async tryLoadWeaponModel(scene: Scene, weaponName: string) {
+    const am = await AssetManager.init(scene);
+    const result = await am.loadWeapon(weaponName);
+    if (!result || result.meshes.length < 2) return;
+    // Hide the placeholder mesh
+    this.mesh.setEnabled(false);
+    // Clone the real model and attach to root
+    result.meshes.forEach((m, i) => {
+      if (i === 0) return;
+      const clone = m.clone(`wp_clone_${weaponName}_${i}`, this.root);
+      if (clone) {
+        clone.setEnabled(true);
+        clone.scaling.setAll(0.01);
+      }
+    });
+  }
+
+  private async tryLoadPropModel(scene: Scene, propName: string, scale = 0.01) {
+    const { SceneLoader } = await import("@babylonjs/core/Loading/sceneLoader");
+    await import("@babylonjs/loaders/glTF");
+    try {
+      const r = await SceneLoader.ImportMeshAsync("", "/assets/map/props/", `${propName}.glb`, scene);
+      this.mesh.setEnabled(false);
+      r.meshes.forEach((m, i) => {
+        if (i === 0) return;
+        const clone = m.clone(`prop_${propName}_${i}`, this.root);
+        if (clone) { clone.setEnabled(true); clone.scaling.setAll(scale); }
+      });
+      r.meshes.forEach(m => m.setEnabled(false));
+    } catch { /* keep placeholder mesh */ }
+  }
+
+  update(time: number) {
+    this.root.position.y = 0.4 + Math.sin(time * 1.5 + this.bobOffset) * 0.08;
+  }
+
+  dispose() {
+    this.root.dispose(false, true);
+  }
+}

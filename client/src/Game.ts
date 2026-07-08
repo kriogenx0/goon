@@ -1,0 +1,167 @@
+import { SceneManager } from "./scene/SceneManager";
+import { InputManager } from "./input/InputManager";
+import { LocalPlayer } from "./entities/LocalPlayer";
+import { ArenaMap } from "./scene/ArenaMap";
+import { ShootingRange } from "./scene/ShootingRange";
+import { Lighting } from "./scene/Lighting";
+import { PostProcessing } from "./scene/PostProcessing";
+import { HUD } from "./hud/HUD";
+import { NetworkManager } from "./network/NetworkManager";
+import { WeaponController } from "./weapons/WeaponController";
+import { audio } from "./scene/AudioEngine";
+import { KillCam } from "./scene/KillCam";
+import { Mesh } from "@babylonjs/core";
+
+export class Game {
+  private sceneManager!: SceneManager;
+  private inputManager!: InputManager;
+  private localPlayer!: LocalPlayer;
+  private arenaMap: ArenaMap | null = null;
+  private shootingRange: ShootingRange | null = null;
+  private lighting!: Lighting;
+  private postProcessing!: PostProcessing;
+  private hud!: HUD;
+  private network!: NetworkManager;
+  private weaponController!: WeaponController;
+  private killCam!: KillCam;
+
+  private seq = 0;
+  private clientTick = 0;
+
+  async start() {
+    const canvas = document.getElementById("renderCanvas") as unknown as HTMLCanvasElement;
+    this.sceneManager = new SceneManager(canvas);
+    const { engine, scene } = this.sceneManager;
+
+    this.inputManager = new InputManager(canvas);
+
+    const urlMode = new URLSearchParams(window.location.search).get("mode") ?? "tdm";
+    const isRange = urlMode === "range";
+
+    let mapForLighting: { shadowCasters: Mesh[]; shadowReceivers: Mesh[] };
+    if (isRange) {
+      this.shootingRange = new ShootingRange(scene);
+      mapForLighting = this.shootingRange;
+    } else {
+      this.arenaMap = new ArenaMap(scene);
+      mapForLighting = this.arenaMap;
+    }
+    this.lighting = new Lighting(scene, mapForLighting);
+    // Scatter terrain rocks async (non-blocking) — arena only
+    if (this.arenaMap) {
+      this.arenaMap.init((m) => this.lighting.addDynamicShadowCaster(m)).catch(() => {});
+    }
+    this.localPlayer = new LocalPlayer(scene, this.inputManager);
+    await this.localPlayer.init();
+
+    this.postProcessing = new PostProcessing(scene, this.localPlayer.camera);
+
+    this.hud = new HUD(engine, scene, this.localPlayer);
+    this.killCam = new KillCam(this.hud["adt"] as any, this.localPlayer);
+    // WeaponController gets the effects instance for bullet holes
+    const effects = new (await import("./scene/WeaponEffects")).WeaponEffects(scene);
+    this.weaponController = new (await import("./weapons/WeaponController")).WeaponController(
+      this.localPlayer, this.hud, scene,
+      this.localPlayer.camera as import("@babylonjs/core").TargetCamera,
+      effects,
+    );
+
+    if (this.shootingRange) {
+      this.weaponController.setTargetHitCallback((meshName) => this.shootingRange!.onBulletHit(meshName));
+    }
+
+    this.network = new NetworkManager(scene, this.localPlayer, this.hud, this.lighting);
+    this.network.killCam = this.killCam;
+    this.network.postProcessing = this.postProcessing;
+    this.network.connect().catch(() => {
+      console.warn("Server unreachable — solo mode");
+    });
+
+    const overlay = document.getElementById("overlay")!;
+    const requestLock = () => {
+      if (document.pointerLockElement === (canvas as unknown as Element)) return;
+      if (!document.hasFocus()) return;
+      canvas.focus();
+      // Request pointer lock with unadjustedMovement to suppress the browser
+      // notification banner in Chrome/Edge (no-op in Firefox, still works)
+      const lockOpts = { unadjustedMovement: true };
+      (canvas as any).requestPointerLock(lockOpts as any)
+        ?? canvas.requestPointerLock();
+    };
+    // Overlay click now only re-locks (game already running — user pressed Escape)
+    overlay.addEventListener("click", () => { audio.init(); requestLock(); });
+    canvas.addEventListener("click", () => { audio.init(); requestLock(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && !this.inputManager.locked) {
+        e.preventDefault();
+        requestLock();
+      }
+      // M = full map (hold to show)
+      if (e.code === "KeyM") this.hud.minimap.setFullMap(true);
+      if (e.code === "Tab") {
+        e.preventDefault();
+        if (!this.hud.scoreboard.visible) this.hud.scoreboard.show();
+      }
+      // B = buy menu (round mode only)
+      if (e.code === "KeyB" && this.hud.roundPhase === 1) {
+        this.hud.buyMenu.toggle();
+      }
+    });
+    document.addEventListener("keyup", (e) => {
+      if (e.code === "Tab") this.hud.scoreboard.hide();
+      if (e.code === "KeyM") this.hud.minimap.setFullMap(false);
+    });
+
+    document.addEventListener("pointerlockchange", () => {
+      const locked = document.pointerLockElement === (canvas as unknown as Element);
+      this.inputManager.setLocked(locked);
+      // Only show the overlay if lock was lost via Escape (document still has focus).
+      // When the user switches tabs/windows, pointer lock releases but we don't
+      // show the overlay — the game just unpauses on the next click.
+      if (!locked && document.hasFocus()) {
+        overlay.classList.remove("hidden");
+      } else if (locked) {
+        overlay.classList.add("hidden");
+      }
+    });
+    document.addEventListener("pointerlockerror", () => {
+      console.warn("Pointer lock failed — try clicking the canvas directly");
+    });
+
+    // Run one physics step per render frame using actual frameDt.
+    // Accumulator approach caused 0-step frames (camera freezes) when
+    // frameDt < FIXED_DT, producing visible stutter.
+    // Network sends are throttled separately at 20Hz.
+    let netAccum = 0;
+    const NET_INTERVAL = 1 / 20; // send inputs to server at 20 Hz
+
+    engine.runRenderLoop(() => {
+      const frameDt = Math.min(engine.getDeltaTime() / 1000, 0.05); // cap at 50ms
+      this.network.interpolateRemotePlayers(frameDt);
+      this.hud.update();
+      if (this.killCam.isActive()) this.killCam.tick(frameDt);
+
+      if (this.inputManager.locked) {
+        this.inputManager.consumeMouseDelta();
+        this.clientTick++;
+        const snapshot = this.inputManager.getSnapshot(this.seq++, this.clientTick, frameDt);
+        this.localPlayer.applyInput(snapshot);
+        this.weaponController.tick(snapshot);
+
+        // Throttle network sends to 20 Hz
+        netAccum += frameDt;
+        if (netAccum >= NET_INTERVAL) {
+          netAccum -= NET_INTERVAL;
+          this.network.sendInput(snapshot);
+        }
+
+        const moving = (Math.abs(snapshot.moveX) + Math.abs(snapshot.moveZ)) > 0;
+        audio.tickFootstep(moving, snapshot.sprint, frameDt);
+      }
+
+      scene.render();
+    });
+
+    window.addEventListener("resize", () => engine.resize());
+  }
+}

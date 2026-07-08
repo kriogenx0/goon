@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+*.js.map
+.DS_Store
+tests/results/
+playwright-report/
+test-results/
+
+# Source asset archives — extracted files are committed, not the zips
+*.zip

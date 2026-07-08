@@ -1,0 +1,25 @@
+{
+  "name": "goon-client",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^6.49.0",
+    "@babylonjs/gui": "^6.49.0",
+    "@babylonjs/loaders": "^6.49.0",
+    "@babylonjs/materials": "^6.49.0",
+    "@babylonjs/procedural-textures": "^6.49.0",
+    "@dimforge/rapier3d-compat": "0.12.0",
+    "colyseus.js": "^0.15.25",
+    "goon-shared": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "vite": "^5.4.0"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "outDir": "./build"
+  },
+  "include": ["src"],
+  "ts-node": {
+    "transpileOnly": true,
+    "files": true
+  }
+}
