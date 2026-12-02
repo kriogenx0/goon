@@ -1,22 +1,42 @@
 import { PhysicsWorld } from "./PhysicsWorld";
-import { WALL_THICKNESS, WORLD_SIZE, BUILDINGS, getTerrainHeight, TREE_POSITIONS } from "goon-shared";
+import {
+  WALL_THICKNESS, WORLD_SIZE, BUILDINGS, getTerrainHeight, TREE_POSITIONS, TREE_TRUNK_RADIUS,
+  SIDEWALK_RECTS, SIDEWALK_TOP, buildTerrainHeightfield,
+} from "goon-shared";
 
 const CLIFF_H = 12;
 export { CLIFF_H };
 
+/** Heightfield resolution: 200 cells over 400m = 2m per cell. */
+export const TERRAIN_SUBDIVISIONS = 200;
+
+/** Calls addBox for every sidewalk kerb. Mirrors the client's street meshes. */
+export function addSidewalkColliders(
+  addBox: (x: number, y: number, z: number, w: number, h: number, d: number) => void,
+) {
+  for (const r of SIDEWALK_RECTS) addBox(r.x, SIDEWALK_TOP / 2, r.z, r.w, SIDEWALK_TOP, r.d);
+}
+
 export function buildArenaColliders(physics: PhysicsWorld) {
   const t = WALL_THICKNESS;
 
-  // Flat ground plane
-  physics.addStaticBox(0, -t / 2, 0, WORLD_SIZE, t, WORLD_SIZE);
+  // Rolling terrain — the same height function the client renders, so players
+  // actually walk on the hills instead of a flat plane underneath them.
+  const hf = buildTerrainHeightfield(WORLD_SIZE, TERRAIN_SUBDIVISIONS);
+  physics.addHeightfield(hf.heights, hf.nrows, hf.ncols, hf.scale.x, hf.scale.y, hf.scale.z);
+  // Safety floor well below the lowest valley in case anything tunnels through.
+  physics.addStaticBox(0, -6, 0, WORLD_SIZE, 1, WORLD_SIZE);
+
+  // Raised sidewalks (0.17m kerbs) — players step up onto them via autostep.
+  addSidewalkColliders((x, y, z, w, h, d) => physics.addStaticBox(x, y, z, w, h, d));
 
   // Cliff walls — 12-unit (~40 ft) tall solid barriers at map edge
   const half = WORLD_SIZE / 2;
   const cw = 4;
-  physics.addStaticBox( 0,           -CLIFF_H / 2,  half + cw/2,  WORLD_SIZE, CLIFF_H, cw);
-  physics.addStaticBox( 0,           -CLIFF_H / 2, -half - cw/2,  WORLD_SIZE, CLIFF_H, cw);
-  physics.addStaticBox( half + cw/2, -CLIFF_H / 2,  0,            cw, CLIFF_H, WORLD_SIZE);
-  physics.addStaticBox(-half - cw/2, -CLIFF_H / 2,  0,            cw, CLIFF_H, WORLD_SIZE);
+  physics.addStaticBox( 0,           CLIFF_H / 2 - 3,  half + cw/2,  WORLD_SIZE, CLIFF_H, cw);
+  physics.addStaticBox( 0,           CLIFF_H / 2 - 3, -half - cw/2,  WORLD_SIZE, CLIFF_H, cw);
+  physics.addStaticBox( half + cw/2, CLIFF_H / 2 - 3,  0,            cw, CLIFF_H, WORLD_SIZE);
+  physics.addStaticBox(-half - cw/2, CLIFF_H / 2 - 3,  0,            cw, CLIFF_H, WORLD_SIZE);
 
   // Building colliders — match visual door placement exactly
   for (const b of BUILDINGS) {
@@ -63,6 +83,6 @@ export function buildArenaColliders(physics: PhysicsWorld) {
   // Tree trunk colliders
   for (const tp of TREE_POSITIONS) {
     const groundY = getTerrainHeight(tp.x, tp.z);
-    physics.addStaticBox(tp.x, groundY + 2, tp.z, 0.36, 4, 0.36);
+    physics.addStaticBox(tp.x, groundY + 2, tp.z, TREE_TRUNK_RADIUS * 2, 4, TREE_TRUNK_RADIUS * 2);
   }
 }

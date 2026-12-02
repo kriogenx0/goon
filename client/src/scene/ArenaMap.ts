@@ -8,10 +8,12 @@ import { ModelHub } from "./ModelHub";
 import {
   grassTexture, brickTexture, asphaltTexture, concreteTexture,
   roofTileTexture, woodGrainTexture, rockTexture, metalTexture,
+  asphaltPlainTexture, plasterTexture,
 } from "./TextureLibrary";
 import {
   WORLD_SIZE, WALL_THICKNESS, BUILDINGS, getTerrainHeight,
-  STREETS, LAMP_POSITIONS,
+  LAMP_POSITIONS, ROAD_RECTS, SIDEWALK_RECTS, ROAD_DASH_RECTS, SIDEWALK_TOP,
+  TREE_POSITIONS,
 } from "goon-shared";
 
 export class ArenaMap {
@@ -27,13 +29,85 @@ export class ArenaMap {
   private roadMat!: StandardMaterial;
   private sidewalkMat!: StandardMaterial;
 
+  /** World-space texture tile size (m) per material name; default 2m. */
+  private tileSize = new Map<string, number>();
+  private shared = new Map<string, StandardMaterial>();
+
   constructor(private scene: Scene) {
     this.initMaterials(scene);
     this.buildGround(scene);
+    const before = new Set(scene.meshes);
     this.buildCliff(scene);
     this.buildStreets(scene);   // roads + sidewalks (above ground, covers grass)
     this.buildBuildings(scene);
     this.buildStreetFurniture(scene); // lamp posts + signs
+    this.mergeStatic(scene, before);
+  }
+
+  /**
+   * Collapses the ~2,000 static boxes the city is built from into one mesh
+   * per material (a few dozen draw calls instead of thousands), and gives
+   * every surface world-space UVs so textures keep a constant real-world
+   * scale instead of being stretched across 220m sidewalks or 14m walls.
+   */
+  private mergeStatic(scene: Scene, before: Set<AbstractMesh>) {
+    const groups = new Map<StandardMaterial, Mesh[]>();
+    for (const m of scene.meshes) {
+      if (before.has(m) || !(m instanceof Mesh) || !m.material) continue;
+      const mat = m.material as StandardMaterial;
+      if (!groups.has(mat)) groups.set(mat, []);
+      groups.get(mat)!.push(m);
+    }
+    const casters = new Set(this.shadowCasters);
+    const receivers = new Set(this.shadowReceivers);
+    this.shadowCasters = this.shadowCasters.filter(m => !m.isDisposed() && before.has(m));
+    this.shadowReceivers = this.shadowReceivers.filter(m => !m.isDisposed() && before.has(m));
+
+    for (const [mat, meshes] of groups) {
+      const cast = meshes.some(m => casters.has(m));
+      const receive = meshes.some(m => receivers.has(m) || m.receiveShadows);
+      const merged = meshes.length === 1 ? meshes[0] : Mesh.MergeMeshes(meshes, true, true);
+      if (!merged) continue;
+      if (meshes.length === 1) merged.bakeCurrentTransformIntoVertices();
+      merged.name = `static_${mat.name}`;
+      merged.material = mat;
+      this.applyWorldUVs(merged, this.tileSize.get(mat.name) ?? 2);
+      merged.receiveShadows = receive;
+      merged.freezeWorldMatrix();
+      merged.doNotSyncBoundingInfo = true;
+      if (cast) this.shadowCasters.push(merged);
+      if (receive) this.shadowReceivers.push(merged);
+    }
+    for (const mat of groups.keys()) {
+      const tex = mat.diffuseTexture as any;
+      if (tex) { tex.uScale = 1; tex.vScale = 1; }
+      mat.freeze();
+    }
+  }
+
+  /** Planar-projects UVs from world position along each face's dominant axis. */
+  private applyWorldUVs(mesh: Mesh, tile: number) {
+    const pos = mesh.getVerticesData(VertexBuffer.PositionKind);
+    const nor = mesh.getVerticesData(VertexBuffer.NormalKind);
+    if (!pos || !nor) return;
+    const uv = new Float32Array((pos.length / 3) * 2);
+    for (let i = 0, j = 0; i < pos.length; i += 3, j += 2) {
+      const ax = Math.abs(nor[i]), ay = Math.abs(nor[i + 1]), az = Math.abs(nor[i + 2]);
+      let u: number, v: number;
+      if (ay >= ax && ay >= az) { u = pos[i]; v = pos[i + 2]; }
+      else if (ax >= az)        { u = pos[i + 2]; v = pos[i + 1]; }
+      else                      { u = pos[i]; v = pos[i + 1]; }
+      uv[j] = u / tile;
+      uv[j + 1] = v / tile;
+    }
+    mesh.setVerticesData(VertexBuffer.UVKind, uv, false);
+  }
+
+  /** Material shared across all buildings, keyed by name. */
+  private sharedMat(name: string, make: () => StandardMaterial): StandardMaterial {
+    let m = this.shared.get(name);
+    if (!m) { m = make(); this.shared.set(name, m); }
+    return m;
   }
 
   /** Async phase: scatter terrain rocks and trees after construction. */
@@ -55,13 +129,15 @@ export class ArenaMap {
       return m;
     };
 
+    this.tileSize.set("wallMat", 3).set("floorMat", 2).set("roofMat", 2).set("woodMat", 1)
+      .set("rockMat", 4).set("roadMat", 6).set("sidewalkMat", 2.5).set("cliffMat", 6);
     this.wallMat      = mkTex("wallMat",     brickTexture(scene),     4,  4,  0.08);
     this.floorMat     = mkTex("floorMat",    concreteTexture(scene),  2,  2,  0.04);
     this.roofMat      = mkTex("roofMat",     roofTileTexture(scene),  3,  3,  0.06);
     this.woodMat      = mkTex("woodMat",     woodGrainTexture(scene), 3,  3,  0.06);
     this.leafMat      = (()=>{ const m=new StandardMaterial("leafMat",scene); m.diffuseColor=new Color3(0.22,0.50,0.15); m.specularColor=Color3.Black(); return m; })();
     this.rockMat      = mkTex("rockMat",     rockTexture(scene),      2,  2,  0.05);
-    this.roadMat      = mkTex("roadMat",     asphaltTexture(scene),   1,  4,  0.06);
+    this.roadMat      = mkTex("roadMat",     asphaltPlainTexture(scene), 1, 1, 0.05);
     this.sidewalkMat  = mkTex("sidewalkMat", concreteTexture(scene),  2,  2,  0.04);
   }
 
@@ -83,7 +159,8 @@ export class ArenaMap {
     mat.diffuseTexture = grassTexture(scene);
     (mat.diffuseTexture as any).uScale = 40;
     (mat.diffuseTexture as any).vScale = 40;
-    mat.specularColor = new Color3(0.04, 0.06, 0.02); // very slight gloss — enough to show sun angle
+    mat.diffuseColor = new Color3(0.78, 0.82, 0.68);   // tame the neon green
+    mat.specularColor = new Color3(0.02, 0.03, 0.01);
     mat.specularPower = 64;
     ground.material = mat;
     ground.receiveShadows = true;
@@ -102,10 +179,11 @@ export class ArenaMap {
     mat.specularPower = 48;
 
     const walls: Array<[number, number, number, number, number, number]> = [
-      [0, -CLIFF_H / 2,  half + cw / 2, WORLD_SIZE + cw * 2, CLIFF_H, cw],
-      [0, -CLIFF_H / 2, -half - cw / 2, WORLD_SIZE + cw * 2, CLIFF_H, cw],
-      [ half + cw / 2, -CLIFF_H / 2, 0, cw, CLIFF_H, WORLD_SIZE],
-      [-half - cw / 2, -CLIFF_H / 2, 0, cw, CLIFF_H, WORLD_SIZE],
+      // Rock walls rising ~9m above the map edge so the world doesn't end in a void
+      [0, CLIFF_H / 2 - 3,  half + cw / 2, WORLD_SIZE + cw * 2, CLIFF_H, cw],
+      [0, CLIFF_H / 2 - 3, -half - cw / 2, WORLD_SIZE + cw * 2, CLIFF_H, cw],
+      [ half + cw / 2, CLIFF_H / 2 - 3, 0, cw, CLIFF_H, WORLD_SIZE],
+      [-half - cw / 2, CLIFF_H / 2 - 3, 0, cw, CLIFF_H, WORLD_SIZE],
     ];
     walls.forEach(([x, y, z, w, h, d], i) => {
       const m = MeshBuilder.CreateBox(`cliff_${i}`, { width: w, height: h, depth: d }, scene);
@@ -116,39 +194,47 @@ export class ArenaMap {
   }
 
   private buildStreets(scene: Scene) {
-    for (let i = 0; i < STREETS.length; i++) {
-      const s = STREETS[i];
-      // Road — sits 0.05m above terrain, wide enough to cover any terrain bumps
-      const road = MeshBuilder.CreateGround(`road_${i}`, {
-        width:  s.axis === "z" ? s.width : s.length,
-        height: s.axis === "z" ? s.length : s.width,
-      }, scene);
-      road.position.set(s.axis === "z" ? s.pos : 0, 0.06, s.axis === "x" ? s.pos : 0);
-      road.material = this.roadMat;
-      road.receiveShadows = true;
-      this.shadowReceivers.push(road);
+    const lineMat = (name: string, c: Color3) => {
+      const m = new StandardMaterial(name, scene);
+      m.diffuseColor = c;
+      m.specularColor = new Color3(0.05, 0.05, 0.05);
+      return m;
+    };
+    const dashMat = lineMat("roadDashMat", new Color3(0.85, 0.72, 0.12));
+    const edgeMat = lineMat("roadEdgeMat", new Color3(0.82, 0.82, 0.80));
+    const flat = (name: string, r: { x: number; z: number; w: number; d: number }, y: number, mat: StandardMaterial) => {
+      const m = MeshBuilder.CreateGround(name, { width: r.w, height: r.d }, scene);
+      m.position.set(r.x, y, r.z);
+      m.material = mat;
+      m.receiveShadows = true;
+      this.shadowReceivers.push(m);
+      return m;
+    };
 
-      // Sidewalks — 0.15m raised kerbs on each side of the road, always above grass
-      const swW = 2.5;
-      const swH = 0.15;
+    // Asphalt (segments meet at intersections without overlapping)
+    ROAD_RECTS.forEach((r, i) => flat(`road_${i}`, r, 0.04, this.roadMat));
+    // Dashed centre line
+    ROAD_DASH_RECTS.forEach((r, i) => flat(`dash_${i}`, r, 0.05, dashMat));
+    // White edge lines 0.4m inside each kerb
+    ROAD_RECTS.forEach((r, i) => {
+      const alongZ = r.d > r.w;
       for (const side of [-1, 1]) {
-        const sw = MeshBuilder.CreateBox(`sw_${i}_${side}`, {
-          width:  s.axis === "z" ? swW : s.length,
-          height: swH,
-          depth:  s.axis === "z" ? s.length : swW,
-        }, scene);
-        const offset = s.width / 2 + swW / 2;
-        sw.position.set(
-          s.axis === "z" ? s.pos + side * offset : 0,
-          swH / 2 + 0.02,  // top surface at 0.17m — always above terrain
-          s.axis === "x" ? s.pos + side * offset : 0,
-        );
-        sw.material = this.sidewalkMat;
-        sw.receiveShadows = true;
-        this.shadowCasters.push(sw);
-        this.shadowReceivers.push(sw);
+        const off = (alongZ ? r.w : r.d) / 2 - 0.4;
+        const e = alongZ
+          ? { x: r.x + side * off, z: r.z, w: 0.12, d: r.d }
+          : { x: r.x, z: r.z + side * off, w: r.w, d: 0.12 };
+        flat(`edge_${i}_${side}`, e, 0.05, edgeMat);
       }
-    }
+    });
+
+    // Raised sidewalks (0.17m kerbs) — collision boxes match these exactly
+    SIDEWALK_RECTS.forEach((r, i) => {
+      const sw = MeshBuilder.CreateBox(`sw_${i}`, { width: r.w, height: SIDEWALK_TOP, depth: r.d }, scene);
+      sw.position.set(r.x, SIDEWALK_TOP / 2, r.z);
+      sw.material = this.sidewalkMat;
+      sw.receiveShadows = true;
+      this.shadowReceivers.push(sw);
+    });
   }
 
   private buildStreetFurniture(scene: Scene) {
@@ -272,10 +358,15 @@ export class ArenaMap {
       return mesh;
     };
 
-    // Shared wall colour: white/near-white for suburban houses
-    const WALL_COLOUR  = new Color3(0.92, 0.92, 0.90);
-    // Roof colour: terracotta red
-    const ROOF_COLOUR  = new Color3(0.75, 0.35, 0.20);
+    // Muted suburban palette (tints over a light plaster/concrete texture)
+    const WALL_PALETTE = [
+      new Color3(1.00, 0.97, 0.90), new Color3(0.93, 0.86, 0.74),
+      new Color3(0.80, 0.86, 0.88), new Color3(0.95, 0.90, 0.84),
+      new Color3(0.86, 0.80, 0.72),
+    ];
+    const ROOF_PALETTE = [
+      new Color3(1.0, 0.62, 0.50), new Color3(0.55, 0.55, 0.60), new Color3(0.70, 0.48, 0.38),
+    ];
 
     const add = (
       name: string, opts: object, pos: [number, number, number],
@@ -291,28 +382,43 @@ export class ArenaMap {
       return m;
     };
 
+    const doorMat = new StandardMaterial("bldDoorMat", scene);
+    doorMat.diffuseTexture = woodGrainTexture(scene);
+    doorMat.diffuseColor = new Color3(0.75, 0.55, 0.38);
+    doorMat.specularColor = new Color3(0.04, 0.03, 0.02);
+    this.tileSize.set(doorMat.name, 1);
+    // Glass: dark, glossy so the sky glints off it
+    const winMat = new StandardMaterial("bldWinMat", scene);
+    winMat.diffuseColor  = new Color3(0.06, 0.09, 0.13);
+    winMat.specularColor = new Color3(0.9, 0.9, 0.95);
+    winMat.specularPower = 128;
+    winMat.emissiveColor = new Color3(0.03, 0.05, 0.08);
+
     BUILDINGS.forEach((b, idx) => {
       const { name, x, z, w, d, h } = b;
       const cy = h / 2;
       const doorH = 2.2;
       const base = 0;
 
-      // Pick palette — tints the mortar colour slightly per building
-      const [wallColour, roofColour] = [WALL_COLOUR, ROOF_COLOUR];
-
-      // Wall = plain white/near-white for suburban look
-      const wallMat = new StandardMaterial(`${name}_wall`, scene);
-      wallMat.diffuseColor  = wallColour;
-      wallMat.specularColor = new Color3(0.04, 0.04, 0.04);
-      wallMat.specularPower = 32;
-
-      const roofMat = new StandardMaterial(`${name}_roof`, scene);
-      roofMat.diffuseTexture = roofTileTexture(scene);
-      (roofMat.diffuseTexture as any).uScale = Math.max(1, Math.round(w / 2));
-      (roofMat.diffuseTexture as any).vScale = 2;
-      roofMat.diffuseColor = roofColour;
-      roofMat.specularColor = new Color3(0.05, 0.04, 0.03);
-      roofMat.specularPower = 28;
+      // Shared materials (a small palette) so buildings merge into a handful of draw calls
+      const wallMat = this.sharedMat(`bldWall_${idx % WALL_PALETTE.length}`, () => {
+        const m = new StandardMaterial(`bldWall_${idx % WALL_PALETTE.length}`, scene);
+        m.diffuseTexture = plasterTexture(scene);
+        m.diffuseColor = WALL_PALETTE[idx % WALL_PALETTE.length];
+        m.specularColor = new Color3(0.03, 0.03, 0.03);
+        m.specularPower = 16;
+        this.tileSize.set(m.name, 4);
+        return m;
+      });
+      const roofMat = this.sharedMat(`bldRoof_${idx % ROOF_PALETTE.length}`, () => {
+        const m = new StandardMaterial(`bldRoof_${idx % ROOF_PALETTE.length}`, scene);
+        m.diffuseTexture = roofTileTexture(scene);
+        m.diffuseColor = ROOF_PALETTE[idx % ROOF_PALETTE.length];
+        m.specularColor = new Color3(0.06, 0.05, 0.04);
+        m.specularPower = 24;
+        this.tileSize.set(m.name, 2);
+        return m;
+      });
 
       // Floor
       add(`${name}_fl`, { width: w, height: t, depth: d }, [x, base + t / 2, z], this.floorMat);
@@ -413,9 +519,7 @@ export class ArenaMap {
         const eWall = makeGableWall(`${name}_wE`, x + w / 2, base, z, d, h, ridgeH, t, wallMat);
         eWall.rotation.y = -Math.PI / 2;
         // Door frame on E gable
-        const dfMat = new StandardMaterial(`${name}_dfMat`, scene);
-        dfMat.diffuseColor = new Color3(0.55, 0.40, 0.25);
-        dfMat.specularColor = Color3.Black();
+        const dfMat = doorMat;
         add(`${name}_dfE`, { width: t + 0.06, height: 2.25, depth: 1.1 }, [x + w / 2, base + 1.12, z], dfMat, false, false);
       } else {
         // d > w: ridge N-S. E and W = rectangular eave walls. N and S = gable ends.
@@ -432,18 +536,13 @@ export class ArenaMap {
         // Door frame on N or S if they have doors
         const nDoor = hasDoor("N"), sDoor = hasDoor("S");
         if (nDoor || sDoor) {
-          const dfMat = new StandardMaterial(`${name}_dfMat2`, scene);
-          dfMat.diffuseColor = new Color3(0.55, 0.40, 0.25);
-          dfMat.specularColor = Color3.Black();
+          const dfMat = doorMat;
           if (nDoor) add(`${name}_dfN`, { width: 1.1, height: 2.25, depth: t + 0.06 }, [x, base + 1.12, z + d / 2], dfMat, false, false);
           if (sDoor) add(`${name}_dfS`, { width: 1.1, height: 2.25, depth: t + 0.06 }, [x, base + 1.12, z - d / 2], dfMat, false, false);
         }
       }
 
       // Windows — dark glass panes on the long eave walls only
-      const winMat = new StandardMaterial(`${name}_winMat`, scene);
-      winMat.diffuseColor  = new Color3(0.05, 0.08, 0.14);
-      winMat.specularColor = Color3.Black();
 
       const woy = base + h * 0.55;
 
@@ -569,35 +668,21 @@ export class ArenaMap {
     const hub = ModelHub.get(scene);
     await hub.preload(TREE_FILES);
 
-    // Tree positions — in block interiors (between the 4 houses of each block)
-    // Block centres at x/z ∈ {-60,-20,20,60}. Interior = ±4m around centre.
-    const blockCentres = [-60, -20, 20, 60];
-    const offsets = [[-4,-4],[4,-4],[-4,4],[4,4],[0,-6],[0,6],[-6,0],[6,0]];
-    const jobs: Promise<void>[] = [];
-
-    for (const bx of blockCentres) {
-      for (const bz of blockCentres) {
-        // Pick a subset of offsets per block deterministically
-        const count = 2 + (Math.abs(bx + bz) % 3);
-        for (let i = 0; i < count; i++) {
-          const [ox, oz] = offsets[(Math.abs(bx * 7 + bz + i * 13)) % offsets.length];
-          const tx = bx + ox, tz = bz + oz;
-          const seed = Math.abs(bx * 3 + bz * 5 + i * 31);
-          const file = TREE_FILES[seed % TREE_FILES.length];
-          const height = 6 + (seed % 4); // 6–9 m
-          jobs.push(hub.instantiate(file, {
-            fit: { size: height, axis: "y", anchor: "ground" },
-            onMesh: (m) => { m.receiveShadows = true; onShadowCaster?.(m); },
-          }).then(inst => {
-            if (!inst) return;
-            inst.root.name = `tree_${tx}_${tz}`;
-            inst.root.position.set(tx, getTerrainHeight(tx, tz), tz);
-            inst.root.rotation.y = ((Math.abs(bx + bz + i * 31)) % 360) * Math.PI / 180;
-          }));
-        }
-      }
-    }
-    await Promise.all(jobs);
+    // Positions are shared with the physics so trunks are solid. "base" keeps
+    // each model's own trunk origin on the collider instead of its bbox centre.
+    await Promise.all(TREE_POSITIONS.map(async (tp, i) => {
+      const seed = Math.abs(Math.round(tp.x * 3 + tp.z * 5) + i * 31);
+      const file = TREE_FILES[seed % TREE_FILES.length];
+      const height = 6 + (seed % 4); // 6–9 m
+      const inst = await hub.instantiate(file, {
+        fit: { size: height, axis: "y", anchor: "base" },
+        onMesh: (m) => { m.receiveShadows = true; onShadowCaster?.(m); },
+      });
+      if (!inst) return;
+      inst.root.name = `tree_${tp.x}_${tp.z}`;
+      inst.root.position.set(tp.x, getTerrainHeight(tp.x, tp.z), tp.z);
+      inst.root.rotation.y = tp.rot;
+      inst.root.freezeWorldMatrix();
+    }));
   }
 }
-

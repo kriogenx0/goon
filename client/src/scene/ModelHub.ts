@@ -25,10 +25,11 @@ export interface FitOptions {
   axis?: "x" | "y" | "z" | "max";
   /**
    * "ground": centre on X/Z and put the lowest point at y = 0 (props, characters).
+   * "base":   keep the model's own X/Z origin (e.g. a tree's trunk) and put the lowest point at y = 0.
    * "center": centre on all three axes (held items, pickups).
    * "none":   keep the model's own origin.
    */
-  anchor?: "ground" | "center" | "none";
+  anchor?: "ground" | "base" | "center" | "none";
 }
 
 export interface InstantiateOptions {
@@ -125,6 +126,7 @@ export class ModelHub {
       const anchor = opts.fit.anchor ?? "center";
       const c = min.add(max).scale(0.5 * s);
       if (anchor === "ground") pivot.position.set(-c.x, -min.y * s, -c.z);
+      else if (anchor === "base") pivot.position.set(0, -min.y * s, 0);
       else if (anchor === "center") pivot.position.set(-c.x, -c.y, -c.z);
 
       min = min.scale(s).add(pivot.position);
