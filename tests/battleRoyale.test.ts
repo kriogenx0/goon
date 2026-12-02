@@ -106,17 +106,19 @@ describe("drop-in", () => {
 });
 
 describe("loot", () => {
-  it("weapons have rarity tiers; sci-fi guns are legendary", () => {
+  it("weapons have grounded rarity tiers", () => {
     expect(getWeaponRarity(byName("glock17"))).toBe("common");
     expect(getWeaponRarity(byName("ak47"))).toBe("rare");
-    expect(getWeaponRarity(byName("awp"))).toBe("epic");
-    expect(getWeaponRarity(byName("railgun"))).toBe("legendary");
+    expect(getWeaponRarity(byName("m24"))).toBe("epic");
+    expect(getWeaponRarity(byName("barrettm82"))).toBe("legendary");
   });
 
-  it("ground loot never rolls legendary; supply drops only roll epic+", () => {
+  it("loot is real-world guns only; supply drops only roll epic+", () => {
     const rng = createRng(3);
     for (let i = 0; i < 400; i++) {
-      expect(getWeaponRarity(rollWeapon(GROUND_RARITY_WEIGHTS, rng))).not.toBe("legendary");
+      const ground = rollWeapon(GROUND_RARITY_WEIGHTS, rng);
+      expect(ground.category).not.toBe("scifi");
+      expect(["railgun", "plasmagun", "quantumsniper", "havocar"]).not.toContain(ground.name);
       expect(["epic", "legendary"]).toContain(getWeaponRarity(rollWeapon(SUPPLY_DROP_RARITY_WEIGHTS, rng)));
     }
   });
@@ -134,7 +136,7 @@ describe("loot", () => {
     const kinds = new Set(loot.map(p => p.kind));
     for (const k of ["weapon", "magazine", "healthkit", "armor", "attachment"]) expect(kinds.has(k)).toBe(true);
     const gunIds = new Set(loot.filter(p => p.kind === "weapon").map(p => p.weaponId));
-    expect(gunIds.size).toBeGreaterThan(15); // real variety, not one gun per ammo type
+    expect(gunIds.size).toBeGreaterThan(12); // real variety, not one gun per ammo type
   });
 });
 

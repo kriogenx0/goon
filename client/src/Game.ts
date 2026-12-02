@@ -139,6 +139,7 @@ export class Game {
       const frameDt = Math.min(engine.getDeltaTime() / 1000, 0.05); // cap at 50ms
       this.network.interpolateRemotePlayers(frameDt);
       this.hud.update();
+      this.localPlayer.updateAirborne(frameDt);
       if (this.killCam.isActive()) this.killCam.tick(frameDt);
 
       if (this.inputManager.locked) {

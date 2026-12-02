@@ -119,6 +119,7 @@ export const RARITY_COLORS: Record<Rarity, string> = {
   legendary: "#ffb83d",
 };
 
+// Grounded tiers: legendary is the best real-world hardware, not sci-fi.
 const RARITY_OVERRIDES: Record<string, Rarity> = {
   knife: "common",
   sawnoff: "common",
@@ -126,19 +127,12 @@ const RARITY_OVERRIDES: Record<string, Rarity> = {
   musket: "common",
   deserteagle: "uncommon",
   sw29: "uncommon",
-  scarh: "rare",
-  aug: "rare",
-  m24: "rare",
-  awp: "epic",
-  barrettm82: "epic",
+  scarh: "epic",
+  aug: "epic",
+  m24: "epic",
   rocketlauncher: "epic",
-  havocar: "epic",
-  kineticdisruptor: "epic",
-  quantumsniper: "legendary",
-  railgun: "legendary",
-  antimatterrifle: "legendary",
-  plasmagun: "legendary",
-  lasergun: "legendary",
+  awp: "legendary",
+  barrettm82: "legendary",
 };
 
 const CATEGORY_RARITY: Record<string, Rarity> = {
@@ -153,22 +147,29 @@ const CATEGORY_RARITY: Record<string, Rarity> = {
   melee: "common",
 };
 
+/** Fictional / sci-fi guns stay out of battle royale loot to keep it grounded. */
+const NON_LOOT_WEAPONS = new Set([
+  "knife", "tripbomb", "grenade",
+  "plasmagun", "railgun", "lasergun", "antimatterrifle",
+  "quantumsniper", "kineticdisruptor", "havocar", "spectresmg",
+]);
+
 export function getWeaponRarity(def: WeaponDef): Rarity {
   return RARITY_OVERRIDES[def.name] ?? CATEGORY_RARITY[def.category] ?? "common";
 }
 
 /** Ground loot weights — most of the map is pistols/SMGs, a few rifles, rare snipers. */
 export const GROUND_RARITY_WEIGHTS: Record<Rarity, number> = {
-  common: 46, uncommon: 32, rare: 17, epic: 5, legendary: 0,
+  common: 46, uncommon: 32, rare: 17, epic: 5, legendary: 0.6,
 };
 /** Supply drops only carry the good stuff. */
 export const SUPPLY_DROP_RARITY_WEIGHTS: Record<Rarity, number> = {
-  common: 0, uncommon: 0, rare: 0, epic: 60, legendary: 40,
+  common: 0, uncommon: 0, rare: 0, epic: 50, legendary: 50,
 };
 
-/** Weapons that make sense as floor loot (no knife; trip bombs/grenades handled as throwables later). */
+/** Weapons that can show up as loot: real-world guns only (no knife, no sci-fi). */
 export function lootableWeapons(): WeaponDef[] {
-  return WEAPONS.filter(w => w.name !== "knife" && w.name !== "tripbomb" && w.name !== "grenade");
+  return WEAPONS.filter(w => !NON_LOOT_WEAPONS.has(w.name) && w.category !== "scifi");
 }
 
 export function rollRarity(weights: Record<Rarity, number>, rng: Rng): Rarity {

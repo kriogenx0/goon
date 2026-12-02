@@ -241,12 +241,6 @@ export class PickupSystem {
       } else if (roll < weaponChance + 0.52) {
         const name = ATTACHMENT_NAMES[Math.floor(rng() * ATTACHMENT_NAMES.length)];
         pickups.push(makeAttachmentPickup(name, x, z));
-      } else if (roll < weaponChance + 0.56) {
-        const kinds = ["powerup_sprint", "powerup_firerate", "powerup_jump"];
-        const p = basePickup(x, z, 0.4);
-        p.kind = kinds[Math.floor(rng() * kinds.length)];
-        p.quantity = 30;
-        pickups.push(p);
       }
       // else: empty spot — not every room has something in it
     }

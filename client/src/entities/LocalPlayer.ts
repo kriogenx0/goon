@@ -137,16 +137,8 @@ export class LocalPlayer {
     this.camera.rotation.y = snap.yaw;
     this.camera.rotation.x = snap.pitch;
 
-    // Drop-in: follow the server-simulated ship/glide position smoothly
-    if (this.airborne) {
-      const cam = this.camera.position;
-      const k = Math.min(1, snap.dt * 8);
-      cam.x += (this.airTarget.x - cam.x) * k;
-      cam.y += (this.airTarget.y + PLAYER_HEIGHT * EYE_HEIGHT_RATIO - cam.y) * k;
-      cam.z += (this.airTarget.z - cam.z) * k;
-      this.smoothCamY = cam.y;
-      return;
-    }
+    // Drop-in: the server drives our position (see updateAirborne)
+    if (this.airborne) return;
 
     // Crouch lerp
     const crouchTarget = snap.crouch ? 1 : 0;
@@ -225,6 +217,17 @@ export class LocalPlayer {
       const spawn = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
       this.teleport(spawn.x, 2, spawn.z);
     }
+  }
+
+  /** Call every frame: glide the camera toward the server's ship/glide position. */
+  updateAirborne(dt: number) {
+    if (!this.airborne) return;
+    const cam = this.camera.position;
+    const k = Math.min(1, dt * 8);
+    cam.x += (this.airTarget.x - cam.x) * k;
+    cam.y += (this.airTarget.y + PLAYER_HEIGHT * EYE_HEIGHT_RATIO - cam.y) * k;
+    cam.z += (this.airTarget.z - cam.z) * k;
+    this.smoothCamY = cam.y;
   }
 
   /** Server position update while on the drop ship or gliding. */
