@@ -1,5 +1,6 @@
 /**
  * Which modelhub model each weapon uses, and how long it is in real life.
+ * All guns use the realistic Quaternius Ultimate Guns Pack.
  *
  * Models are fitted to `length` (metres, muzzle to butt) at load time, so the
  * source files' units don't matter. Weapons not listed here keep their own
@@ -16,7 +17,6 @@ export interface WeaponModel {
 }
 
 const Q = "weapons/quaternius/";
-const K = "weapons/kenney/";
 
 export const WEAPON_MODELS: Record<string, WeaponModel> = {
   // Pistols
@@ -43,7 +43,7 @@ export const WEAPON_MODELS: Record<string, WeaponModel> = {
   galil:       { path: Q + "AssaultRifle_2.glb",    length: 0.85 },
   scarh:       { path: Q + "AssaultRifle_3.glb",    length: 0.90 },
   havocar:     { path: Q + "AssaultRifle_1.glb",    length: 0.88 },
-  kineticdisruptor: { path: K + "blaster-repeater.glb", length: 0.75 },
+  kineticdisruptor: { path: Q + "AssaultRifle_3.glb", length: 0.85 },
   // Snipers
   awp:         { path: Q + "SniperRifle_1.glb",     length: 1.18 },
   m24:         { path: Q + "SniperRifle_4.glb",     length: 1.09 },
@@ -53,17 +53,15 @@ export const WEAPON_MODELS: Record<string, WeaponModel> = {
   rem870:      { path: Q + "Shotgun_1.glb",         length: 1.05 },
   spas12:      { path: Q + "Shotgun_2.glb",         length: 1.00 },
   sawnoff:     { path: Q + "Shotgun_SawedOff.glb",  length: 0.55 },
-  // Sci-fi
-  plasmagun:   { path: K + "blaster.glb",           length: 0.50 },
-  railgun:     { path: K + "blaster-repeater.glb",  length: 0.80 },
+  // "Sci-fi" weapons keep their stats but look like real guns: Goon leans realistic.
+  plasmagun:   { path: Q + "SubmachineGun_1.glb",   length: 0.55 },
+  railgun:     { path: Q + "SniperRifle_3.glb",     length: 1.20 },
 };
 
 /**
  * Rotation that points a modelhub gun's muzzle along +Z (Goon's forward).
- * Quaternius guns point their muzzle along glTF -X, Kenney blasters already face +Z
- * once loaded.
+ * Quaternius guns point their muzzle along glTF -X.
  */
-export function weaponModelRotation(path: string): Vector3 {
-  if (path.startsWith(K)) return Vector3.Zero();
+export function weaponModelRotation(_path: string): Vector3 {
   return new Vector3(0, Math.PI / 2, 0);
 }

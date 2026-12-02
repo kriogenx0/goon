@@ -493,11 +493,9 @@ export class ArenaMap {
   }
 
   private async scatterTerrainRocks(scene: Scene, onShadowCaster?: (m: AbstractMesh) => void) {
-    // modelhub rocks; each is fitted to a height in metres when placed.
+    // Photo-scanned Poly Haven rocks from modelhub, fitted to metres when placed.
     const ROCK_FILES = [
-      "environment/nature/RockMedium_1.glb",
-      "environment/nature/RockMedium_2.glb",
-      "environment/nature/RockMedium_3.glb",
+      "environment/polyhaven/boulder_01.glb",
       "environment/polyhaven/rock_moss_set_01.glb",
     ];
     const hub = ModelHub.get(scene);
@@ -543,7 +541,7 @@ export class ArenaMap {
         // The moss set is a wide, flat cluster; the single rocks are taller.
         fit: file.includes("moss_set")
           ? { size: 4 * scale, axis: "max", anchor: "ground" }
-          : { size: 0.9 * scale, axis: "y", anchor: "ground" },
+          : { size: 1.6 * scale, axis: "max", anchor: "ground" },
         onMesh: (m) => {
           m.receiveShadows = true;
           onShadowCaster?.(m);

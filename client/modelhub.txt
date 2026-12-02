@@ -3,7 +3,7 @@
 # into client/public/assets/modelhub/<same path> and drops anything not listed.
 # Game code refers to them by these paths, see client/src/scene/ModelHub.ts.
 
-# Guns: Quaternius Ultimate Guns Pack (realistic) and Kenney blasters (sci-fi)
+# Guns: Quaternius Ultimate Guns Pack (realistic)
 weapons/quaternius/Pistol_1.glb
 weapons/quaternius/Pistol_2.glb
 weapons/quaternius/Pistol_3.glb
@@ -22,19 +22,15 @@ weapons/quaternius/SniperRifle_4.glb
 weapons/quaternius/Shotgun_1.glb
 weapons/quaternius/Shotgun_2.glb
 weapons/quaternius/Shotgun_SawedOff.glb
-weapons/kenney/blaster.glb
-weapons/kenney/blaster-repeater.glb
 
 # Player character (rigged, Idle/Walk/Run/Jump)
 characters/survivor/Survivor.glb
 
-# Terrain dressing
+# Terrain dressing: photo-scanned Poly Haven rocks; modelhub has no scanned trees yet
+environment/polyhaven/boulder_01.glb
 environment/nature/Pine_1.glb
 environment/nature/Pine_2.glb
 environment/nature/Tree_1.glb
 environment/nature/Tree_2.glb
 environment/nature/DeadTree_1.glb
-environment/nature/RockMedium_1.glb
-environment/nature/RockMedium_2.glb
-environment/nature/RockMedium_3.glb
 environment/polyhaven/rock_moss_set_01.glb
