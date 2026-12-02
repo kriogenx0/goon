@@ -2,7 +2,7 @@
 
 # ── Local development ──────────────────────────────────────────────────────────
 
-.PHONY: dev build install setup clean assets test test-browser test-browser-ui
+.PHONY: dev build install setup clean assets models test test-browser test-browser-ui
 
 test:
 	npm test
@@ -37,6 +37,12 @@ install:
 assets:
 	@chmod +x scripts/download-assets.sh
 	@bash scripts/download-assets.sh
+
+# Copy the models listed in client/modelhub.txt from the shared modelhub repo
+# into client/public/assets/modelhub/. Uses ../modelhub or $$MODELHUB_DIR if
+# present, otherwise clones it. Commit the result.
+models:
+	@bash scripts/sync-models.sh
 
 # First-time setup: install deps + download assets
 setup: install assets

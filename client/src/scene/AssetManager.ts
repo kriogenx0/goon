@@ -1,6 +1,9 @@
 /**
  * AssetManager — central GLTF/GLB model cache.
  *
+ * Most guns now come from modelhub (see WeaponModels.ts and ModelHub.ts); this
+ * cache is the fallback for weapons that have no modelhub model yet.
+ *
  * Weapon files live in:  client/public/assets/models/weapons/<name>.gltf (or .glb)
  * Character file:        client/public/assets/models/character.glb
  *

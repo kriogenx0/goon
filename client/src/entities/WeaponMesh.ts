@@ -4,24 +4,56 @@ import {
 } from "@babylonjs/core";
 import { WEAPONS, WeaponDef } from "goon-shared";
 import { AssetManager } from "../scene/AssetManager";
+import { ModelHub } from "../scene/ModelHub";
+import { WEAPON_MODELS, weaponModelRotation } from "../scene/WeaponModels";
+
+/** First-person guns are drawn slightly smaller than life so they don't fill the screen. */
+const VIEWMODEL_SCALE = 0.8;
 
 export class WeaponMesh {
   root: TransformNode;
-  private barrelTip!: Mesh | AbstractMesh;
+  private barrelTip!: TransformNode;
   private loaded = false;
+  private disposed = false;
 
   constructor(private scene: Scene, weaponId: number) {
     const def = WEAPONS.find(w => w.id === weaponId)!;
     this.root = new TransformNode(`weaponMesh_${weaponId}`, scene);
     this.root.position = new Vector3(0.22, -0.20, 0.50);
 
-    // Try GLTF first, fall back to primitives
-    this.tryLoadGLTF(def).catch(() => this.buildPrimitive(def));
+    // modelhub gun first, then the weapon's own GLTF, then primitives
+    this.tryLoadModelHub(def)
+      .then(ok => ok ? undefined : this.tryLoadGLTF(def))
+      .catch(() => this.buildPrimitive(def));
+  }
+
+  private async tryLoadModelHub(def: WeaponDef): Promise<boolean> {
+    const model = WEAPON_MODELS[def.name];
+    if (!model) return false;
+    const inst = await ModelHub.get(this.scene).instantiate(model.path, {
+      rotation: weaponModelRotation(model.path),
+      fit: { size: model.length * VIEWMODEL_SCALE, axis: "z", anchor: "center" },
+    });
+    if (!inst) return false;
+    if (this.disposed || this.loaded) { inst.dispose(); return true; }
+
+    inst.root.parent = this.root;
+    // Keep the viewmodel out of shooting raycasts.
+    for (const m of inst.meshes) m.isPickable = false;
+
+    // Muzzle: front of the gun, in the upper part where the barrel is.
+    const tip = new TransformNode(`${def.name}_muzzle`, this.scene);
+    tip.parent = this.root;
+    tip.position.set(0, inst.min.y + (inst.max.y - inst.min.y) * 0.75, inst.max.z);
+    this.barrelTip = tip;
+    this.loaded = true;
+    return true;
   }
 
   private async tryLoadGLTF(def: WeaponDef) {
     const am = await AssetManager.init(this.scene);
     const result = await am.loadWeapon(def.name);
+    if (this.disposed) return;
     if (!result) {
       this.buildPrimitive(def);
       return;
@@ -41,7 +73,7 @@ export class WeaponMesh {
 
     this.root.scaling.setAll(modelScale);
     this.root.rotation.set(-Math.PI / 2, 0, 0);
-    this.barrelTip = this.root as unknown as Mesh;
+    this.barrelTip = this.root;
     this.loaded = true;
   }
 
@@ -146,11 +178,11 @@ export class WeaponMesh {
   }
 
   getBarrelWorldPosition(): Vector3 {
-    if (this.barrelTip instanceof Mesh) return (this.barrelTip as Mesh).getAbsolutePosition();
-    return this.root.getAbsolutePosition();
+    return (this.barrelTip ?? this.root).getAbsolutePosition();
   }
 
   dispose() {
+    this.disposed = true;
     this.root.dispose(false, true);
   }
 }

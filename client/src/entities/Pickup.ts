@@ -1,6 +1,8 @@
 import { Scene, MeshBuilder, StandardMaterial, Color3, Mesh, Vector3, TransformNode, Animation, AbstractMesh } from "@babylonjs/core";
 import { PickupSchema, WEAPONS } from "goon-shared";
 import { AssetManager } from "../scene/AssetManager";
+import { ModelHub } from "../scene/ModelHub";
+import { WEAPON_MODELS, weaponModelRotation } from "../scene/WeaponModels";
 
 export class Pickup {
   root: TransformNode;
@@ -104,6 +106,20 @@ export class Pickup {
   }
 
   private async tryLoadWeaponModel(scene: Scene, weaponName: string) {
+    const model = WEAPON_MODELS[weaponName];
+    if (model) {
+      const inst = await ModelHub.get(scene).instantiate(model.path, {
+        rotation: weaponModelRotation(model.path),
+        // A little larger than life so guns on the floor are easy to spot.
+        fit: { size: model.length * 1.25, axis: "z", anchor: "center" },
+      });
+      if (inst) {
+        if (this.root.isDisposed()) { inst.dispose(); return; }
+        this.mesh.setEnabled(false);
+        inst.root.parent = this.root;
+        return;
+      }
+    }
     const am = await AssetManager.init(scene);
     const result = await am.loadWeapon(weaponName);
     if (!result || result.meshes.length < 2) return;

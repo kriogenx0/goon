@@ -4,6 +4,7 @@ import {
   StandardMaterial, DynamicTexture, SceneLoader,
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
+import { ModelHub } from "./ModelHub";
 import {
   grassTexture, brickTexture, asphaltTexture, concreteTexture,
   roofTileTexture, woodGrainTexture, rockTexture, metalTexture,
@@ -492,20 +493,17 @@ export class ArenaMap {
   }
 
   private async scatterTerrainRocks(scene: Scene, onShadowCaster?: (m: AbstractMesh) => void) {
-    const ROCK_FILES = ["stone1.glb", "stone2.glb", "stone3.glb", "rockwall.glb"];
-    const BASE = "/assets/map/terrain/";
-
-    // Load each unique rock variant once, keep hidden as template
-    const templates = new Map<string, AbstractMesh[]>();
-    await Promise.all(ROCK_FILES.map(async (file) => {
-      try {
-        const r = await SceneLoader.ImportMeshAsync("", BASE, file, scene);
-        const meshes = r.meshes.filter((_, i) => i > 0);
-        meshes.forEach(m => m.setEnabled(false));
-        templates.set(file, meshes);
-      } catch { /* skip if not found */ }
-    }));
-
+    // modelhub rocks; each is fitted to a height in metres when placed.
+    const ROCK_FILES = [
+      "environment/nature/RockMedium_1.glb",
+      "environment/nature/RockMedium_2.glb",
+      "environment/nature/RockMedium_3.glb",
+      "environment/polyhaven/rock_moss_set_01.glb",
+    ];
+    const hub = ModelHub.get(scene);
+    const loaded = await Promise.all(ROCK_FILES.map(f => hub.load(f)));
+    const templates = new Map<string, true>();
+    ROCK_FILES.forEach((f, i) => { if (loaded[i]) templates.set(f, true); });
     if (templates.size === 0) return;
 
     // Deterministic scatter positions: 60 rocks spread around the map edges
@@ -540,65 +538,68 @@ export class ArenaMap {
       positions.push({ x: sx, z: sz, scale, rot: (rot * Math.PI) / 180, file: fileKeys[fileIdx] });
     }
 
-    for (const { x, z, scale, rot, file } of positions) {
-      const meshes = templates.get(file);
-      if (!meshes || meshes.length === 0) continue;
-      const groundY = getTerrainHeight(x, z);
-      const root = new TransformNode(`rock_${x}_${z}`, scene);
-      root.position.set(x, groundY, z);
-      root.rotation.y = rot;
-      root.scaling.setAll(scale);
-      for (const tmpl of meshes) {
-        const clone = tmpl.clone(`rock_${x}_${z}_mesh`, root);
-        if (clone) {
-          clone.setEnabled(true);
-          clone.receiveShadows = true;
-          onShadowCaster?.(clone);
-          this.shadowCasters.push(clone as Mesh);
-          this.shadowReceivers.push(clone as Mesh);
-        }
-      }
-    }
+    await Promise.all(positions.map(async ({ x, z, scale, rot, file }) => {
+      const inst = await hub.instantiate(file, {
+        // The moss set is a wide, flat cluster; the single rocks are taller.
+        fit: file.includes("moss_set")
+          ? { size: 4 * scale, axis: "max", anchor: "ground" }
+          : { size: 0.9 * scale, axis: "y", anchor: "ground" },
+        onMesh: (m) => {
+          m.receiveShadows = true;
+          onShadowCaster?.(m);
+          this.shadowCasters.push(m as Mesh);
+          this.shadowReceivers.push(m as Mesh);
+        },
+      });
+      if (!inst) return;
+      inst.root.name = `rock_${x}_${z}`;
+      // Sink slightly so rocks sit in the slope instead of floating on it.
+      inst.root.position.set(x, getTerrainHeight(x, z) - 0.1 * scale, z);
+      inst.root.rotation.y = rot;
+    }));
   }
 
   private async buildTrees(scene: Scene, onShadowCaster?: (m: AbstractMesh) => void) {
-    try {
-      const r = await SceneLoader.ImportMeshAsync("", "/assets/map/terrain/", "tree.glb", scene);
-      const templates = r.meshes.filter((_, i) => i > 0);
-      templates.forEach(m => m.setEnabled(false));
+    // modelhub trees, fitted to a height in metres.
+    const TREE_FILES = [
+      "environment/nature/Pine_1.glb",
+      "environment/nature/Tree_1.glb",
+      "environment/nature/Pine_2.glb",
+      "environment/nature/Tree_2.glb",
+      "environment/nature/DeadTree_1.glb",
+    ];
+    const hub = ModelHub.get(scene);
+    await hub.preload(TREE_FILES);
 
-      // Tree positions — in block interiors (between the 4 houses of each block)
-      // Block centres at x/z ∈ {-60,-20,20,60}. Interior = ±4m around centre.
-      const blockCentres = [-60, -20, 20, 60];
-      const offsets = [[-4,-4],[4,-4],[-4,4],[4,4],[0,-6],[0,6],[-6,0],[6,0]];
-      const scale = 0.008; // tree OBJ is in cm-ish units
+    // Tree positions — in block interiors (between the 4 houses of each block)
+    // Block centres at x/z ∈ {-60,-20,20,60}. Interior = ±4m around centre.
+    const blockCentres = [-60, -20, 20, 60];
+    const offsets = [[-4,-4],[4,-4],[-4,4],[4,4],[0,-6],[0,6],[-6,0],[6,0]];
+    const jobs: Promise<void>[] = [];
 
-      for (const bx of blockCentres) {
-        for (const bz of blockCentres) {
-          // Pick a subset of offsets per block deterministically
-          const count = 2 + (Math.abs(bx + bz) % 3);
-          for (let i = 0; i < count; i++) {
-            const [ox, oz] = offsets[(Math.abs(bx * 7 + bz + i * 13)) % offsets.length];
-            const tx = bx + ox, tz = bz + oz;
-            const root = new TransformNode(`tree_${tx}_${tz}`, scene);
-            root.position.set(tx, 0, tz);
-            root.scaling.setAll(scale);
-            // Vary rotation per tree
-            root.rotation.y = ((Math.abs(bx + bz + i * 31)) % 360) * Math.PI / 180;
-            for (const tmpl of templates) {
-              const clone = tmpl.clone(`tree_mesh_${tx}_${tz}_${tmpl.name}`, root);
-              if (clone) {
-                clone.setEnabled(true);
-                clone.receiveShadows = true;
-                onShadowCaster?.(clone);
-              }
-            }
-          }
+    for (const bx of blockCentres) {
+      for (const bz of blockCentres) {
+        // Pick a subset of offsets per block deterministically
+        const count = 2 + (Math.abs(bx + bz) % 3);
+        for (let i = 0; i < count; i++) {
+          const [ox, oz] = offsets[(Math.abs(bx * 7 + bz + i * 13)) % offsets.length];
+          const tx = bx + ox, tz = bz + oz;
+          const seed = Math.abs(bx * 3 + bz * 5 + i * 31);
+          const file = TREE_FILES[seed % TREE_FILES.length];
+          const height = 6 + (seed % 4); // 6–9 m
+          jobs.push(hub.instantiate(file, {
+            fit: { size: height, axis: "y", anchor: "ground" },
+            onMesh: (m) => { m.receiveShadows = true; onShadowCaster?.(m); },
+          }).then(inst => {
+            if (!inst) return;
+            inst.root.name = `tree_${tx}_${tz}`;
+            inst.root.position.set(tx, getTerrainHeight(tx, tz), tz);
+            inst.root.rotation.y = ((Math.abs(bx + bz + i * 31)) % 360) * Math.PI / 180;
+          }));
         }
       }
-    } catch (e) {
-      console.warn("[ArenaMap] tree.glb failed to load:", e);
     }
+    await Promise.all(jobs);
   }
 }
 
