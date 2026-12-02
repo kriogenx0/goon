@@ -4,13 +4,19 @@
  * Textures are cached by name so each type is only generated once.
  */
 
-import { Scene, DynamicTexture } from "@babylonjs/core";
+import { Scene, DynamicTexture, Texture } from "@babylonjs/core";
 
 const cache = new Map<string, DynamicTexture>();
 
 function cached(key: string, scene: Scene, fn: () => DynamicTexture): DynamicTexture {
   if (cache.has(key)) return cache.get(key)!;
   const tex = fn();
+  // DynamicTexture defaults to CLAMP; these are all tiling surfaces.
+  tex.wrapU = Texture.WRAP_ADDRESSMODE;
+  tex.wrapV = Texture.WRAP_ADDRESSMODE;
+  // Ground-level surfaces are seen at grazing angles — without anisotropic
+  // filtering they shimmer into moiré noise a few metres away.
+  tex.anisotropicFilteringLevel = 8;
   cache.set(key, tex);
   return tex;
 }
@@ -258,6 +264,58 @@ export function metalTexture(scene: Scene): DynamicTexture {
     for (const [rx,ry] of [[12,12],[S-12,12],[12,S-12],[S-12,S-12]]) {
       c.fillStyle="#606060"; c.beginPath(); c.arc(rx,ry,4,0,Math.PI*2); c.fill();
       c.fillStyle="#aaaaaa"; c.beginPath(); c.arc(rx-1,ry-1,2,0,Math.PI*2); c.fill();
+    }
+    tex.update(); return tex;
+  });
+}
+
+// ── Plain asphalt (no baked markings — markings are separate meshes) ─────────
+export function asphaltPlainTexture(scene: Scene): DynamicTexture {
+  return cached("asphaltPlain", scene, () => {
+    const S = 512;
+    const tex = new DynamicTexture("asphaltPlainTex", { width: S, height: S }, scene, true);
+    const c = ctx2d(tex);
+    c.fillStyle = "#4a4a4c"; c.fillRect(0, 0, S, S);
+    // Large soft blotches (wear, patching) — tile-safe by wrapping draws
+    for (let i = 0; i < 40; i++) {
+      const px = (i * 131 + 17) % S, py = (i * 197 + 61) % S, r = 30 + (i % 7) * 12;
+      const v = (i % 2 === 0) ? 0 : 255;
+      for (const [ox, oy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S]]) {
+        const g = c.createRadialGradient(px + ox, py + oy, 0, px + ox, py + oy, r);
+        g.addColorStop(0, `rgba(${v},${v},${v},0.05)`);
+        g.addColorStop(1, `rgba(${v},${v},${v},0)`);
+        c.fillStyle = g; c.fillRect(px + ox - r, py + oy - r, r * 2, r * 2);
+      }
+    }
+    // Aggregate grain
+    for (let i = 0; i < 9000; i++) {
+      const px = (i * 47 + 3) % S, py = (i * 83 + 7 + Math.floor(i / S) * 13) % S;
+      const v = ((i * 17) % 50) - 25;
+      c.fillStyle = `rgba(${74 + v},${74 + v},${78 + v},0.55)`;
+      c.fillRect(px, py, 1 + (i % 2), 1 + ((i >> 1) % 2));
+    }
+    tex.update(); return tex;
+  });
+}
+
+// ── Painted plaster / render for house walls (tinted per building) ───────────
+export function plasterTexture(scene: Scene): DynamicTexture {
+  return cached("plaster", scene, () => {
+    const S = 256;
+    const tex = new DynamicTexture("plasterTex", { width: S, height: S }, scene, true);
+    const c = ctx2d(tex);
+    c.fillStyle = "#e6e2da"; c.fillRect(0, 0, S, S);
+    for (let i = 0; i < 6000; i++) {
+      const px = (i * 61 + 11) % S, py = (i * 97 + 29 + Math.floor(i / S) * 7) % S;
+      const v = ((i * 29) % 30) - 15;
+      c.fillStyle = `rgba(${215 + v},${210 + v},${200 + v},0.35)`;
+      c.fillRect(px, py, 1 + (i % 3 === 0 ? 1 : 0), 1);
+    }
+    // Faint weathering streaks
+    for (let i = 0; i < 18; i++) {
+      const x = (i * 43 + 5) % S;
+      c.fillStyle = "rgba(120,110,95,0.05)";
+      c.fillRect(x, 0, 3 + (i % 4), S);
     }
     tex.update(); return tex;
   });

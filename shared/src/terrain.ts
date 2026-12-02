@@ -4,13 +4,37 @@
  * No procedural textures — material coloring is handled separately.
  */
 
-import { BUILDINGS } from "./map";
+import { BUILDINGS, STREETS } from "./map";
 import { SPAWN_POINTS } from "./constants";
 
 export const LAKE_FLOOR = 0;
 export const WATER_Y    = -999;
 export const LAKE_CENTER = { x: 0, z: 0, radius: 0 } as const;
-export const TREE_POSITIONS: ReadonlyArray<{ readonly x: number; readonly z: number }> = [];
+/**
+ * Trees planted in each block's courtyard (between its four houses).
+ * Shared so the client renders them where the server and client put trunk colliders.
+ */
+export const TREE_POSITIONS: ReadonlyArray<{ readonly x: number; readonly z: number; readonly rot: number }> = (() => {
+  const blockCentres = [-60, -20, 20, 60];
+  const offsets = [[-4, -4], [4, -4], [-4, 4], [4, 4], [0, -6], [0, 6], [-6, 0], [6, 0]];
+  const out: Array<{ x: number; z: number; rot: number }> = [];
+  for (const bx of blockCentres) {
+    for (const bz of blockCentres) {
+      const count = 2 + (Math.abs(bx + bz) % 3);
+      const used = new Set<number>();
+      for (let i = 0; i < count; i++) {
+        const k = Math.abs(bx * 7 + bz + i * 13) % offsets.length;
+        if (used.has(k)) continue; // avoid two trees in the same spot
+        used.add(k);
+        const [ox, oz] = offsets[k];
+        out.push({ x: bx + ox, z: bz + oz, rot: ((Math.abs(bx + bz + i * 31)) % 360) * Math.PI / 180 });
+      }
+    }
+  }
+  return out;
+})();
+/** Collision radius of a tree trunk (m). */
+export const TREE_TRUNK_RADIUS = 0.3;
 
 const BUILDING_TRANSITION = 6;
 const SPAWN_INNER_RADIUS  = 5;
@@ -73,10 +97,59 @@ function spawnFlatFactor(x: number, z: number): number {
   return min;
 }
 
+// Streets (road + 2.5m sidewalks) are flat meshes at y≈0, so the terrain must
+// be flat underneath them, otherwise hills poke through the asphalt or roads
+// float in mid-air between intersections.
+const STREET_SIDEWALK = 2.5;
+const STREET_TRANSITION = 8;
+
+function streetFlatFactor(x: number, z: number): number {
+  let min = 1;
+  for (const s of STREETS) {
+    const half = s.length / 2;
+    const along = s.axis === "z" ? z : x;
+    const across = s.axis === "z" ? x : z;
+    // Distance to the street rectangle (inner = road + sidewalk half-width)
+    const inner = s.width / 2 + STREET_SIDEWALK + 0.5;
+    const dAcross = Math.max(0, Math.abs(across - s.pos) - inner);
+    const dAlong = Math.max(0, Math.abs(along) - half);
+    const d = Math.sqrt(dAcross * dAcross + dAlong * dAlong);
+    if (d <= 0) return 0;
+    if (d < STREET_TRANSITION) {
+      const t = smoothstep(d / STREET_TRANSITION);
+      if (t < min) min = t;
+    }
+  }
+  return min;
+}
+
 /** Returns the terrain Y elevation at world position (x, z). */
 export function getTerrainHeight(x: number, z: number): number {
   const raw   = rawHillHeight(x, z);
   const bFlat = buildingFlatFactor(x, z);
   const sFlat = spawnFlatFactor(x, z);
-  return raw * Math.min(bFlat, sFlat);
+  const rFlat = streetFlatFactor(x, z);
+  return raw * Math.min(bFlat, sFlat, rFlat);
+}
+
+/**
+ * Samples getTerrainHeight on a regular grid for a Rapier heightfield.
+ * Rapier/parry heightfields are column-major (heights[col * (nrows+1) + row]),
+ * with rows running along Z and columns along X, centred on the origin.
+ */
+export function buildTerrainHeightfield(size: number, subdivisions: number): {
+  heights: Float32Array; nrows: number; ncols: number; scale: { x: number; y: number; z: number };
+} {
+  const n = subdivisions + 1;
+  const heights = new Float32Array(n * n);
+  const step = size / subdivisions;
+  for (let col = 0; col < n; col++) {
+    const x = -size / 2 + col * step;
+    for (let row = 0; row < n; row++) {
+      const z = -size / 2 + row * step;
+      heights[col * n + row] = getTerrainHeight(x, z);
+    }
+  }
+  // nrows/ncols are vertex counts (subdivisions + 1) per axis.
+  return { heights, nrows: n, ncols: n, scale: { x: size, y: 1, z: size } };
 }

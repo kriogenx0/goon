@@ -79,10 +79,13 @@ export class InputManager {
       yaw: this.yaw,
       pitch: this.pitch,
       jump:        this.keysDown.has("Space"),
-      sprint:      this.keysDown.has("ControlLeft") || this.keysDown.has("ControlRight"),
+      // Matches the on-screen controls: Shift = sprint, C = crouch.
+      // Shift used to be ADS and Ctrl sprint, so pressing Shift to run aimed
+      // instead, and Ctrl+W (sprint forward) closed the browser tab.
+      sprint:      this.keysDown.has("ShiftLeft") || this.keysDown.has("ShiftRight"),
       crouch:      this.keysDown.has("KeyC"),
       fire:        this.firePressed,
-      altFire:     this.altFirePressed || this.keysDown.has("ShiftLeft") || this.keysDown.has("ShiftRight"),
+      altFire:     this.altFirePressed,
       reload:      this.reloadPressed,
       loadBullet:  this.loadBulletHeld,
       useItem:     this.loadBulletHeld,
