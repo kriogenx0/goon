@@ -11,6 +11,7 @@ export class MovementSystem {
   ) {
     for (const [sessionId, { schema, lastInput }] of players) {
       if (!schema.alive || !lastInput) continue;
+      if (schema.dropState !== 0) continue; // DropSystem moves players in the ship / gliding
 
       const result = this.physics.movePlayer(
         sessionId,

@@ -3,7 +3,8 @@ import {
   RoomState, PlayerSchema, MagazineSchema,
   SPAWN_POINTS, TICK_RATE, ZONE_PHASES,
   WARMUP_DURATION_MS, MIN_PLAYERS_TO_START,
-  WEAPONS, grantWeapon, WORLD_SIZE,
+  WEAPONS, grantWeapon, WORLD_SIZE, PLAYER_HEIGHT,
+  isBattleRoyaleMode, createRng, pickNextZoneCenter, DROP_STATE, Rng,
 } from "goon-shared";
 import { InputSnapshot } from "goon-shared";
 import { PhysicsWorld } from "../world/PhysicsWorld";
@@ -15,6 +16,8 @@ import { DamageSystem } from "../systems/DamageSystem";
 import { ProjectileSystem } from "../systems/ProjectileSystem";
 import { BotSystem } from "../systems/BotSystem";
 import { RoundSystem, weaponPrice } from "../systems/RoundSystem";
+import { DropSystem } from "../systems/DropSystem";
+import { resetToStartingKit } from "../systems/Loadout";
 
 const BOT_COUNT = 9; // fill up to 10 total players (9 bots + 1 human)
 
@@ -33,6 +36,9 @@ export class GameRoom extends Room<RoomState> {
   private damageSystem!: DamageSystem;
   private projectileSystem!: ProjectileSystem;
   private botSystem!: BotSystem;
+  private dropSystem!: DropSystem;
+  private rng: Rng = createRng(Date.now());
+  private isBR = false;
   private roundSystem: RoundSystem | null = null;
   private isRange = false;
   private humanCount = 0;
@@ -45,6 +51,10 @@ export class GameRoom extends Room<RoomState> {
   // BR zone state
   private zonePhaseIndex = 0;
   private zonePhaseMs = 0;
+  private zoneStartX = 0;     // centre when the current shrink began
+  private zoneStartZ = 0;
+  private zoneStartRadius = 0;
+  private zonePlannedFor = -1; // phase index whose circle zoneNext* currently shows
   private warmupMs = 0;
   private ammoRespawnMs = 0; // counts up to 180_000 (3 minutes) then spawns ammo wave
   private matchStarted = false;
@@ -57,6 +67,8 @@ export class GameRoom extends Room<RoomState> {
     this.setState(new RoomState());
     const mode = options?.mode ?? "br";
     this.state.gameMode = mode;
+    this.isBR = isBattleRoyaleMode(mode);
+    this.rng = createRng((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
     console.log(`[GameRoom] Created — mode=${mode} roomId=${this.roomId}`);
     // TDM and DM: instant live (no warmup/zone)
     if (mode === "tdm" || mode === "dm") {
@@ -89,9 +101,10 @@ export class GameRoom extends Room<RoomState> {
     this.damageSystem   = new DamageSystem(this.physics);
     this.projectileSystem = new ProjectileSystem();
     this.botSystem = new BotSystem();
+    this.dropSystem = new DropSystem(this.state);
 
-    // Spawn world loot
-    const loots = this.pickupSystem.spawnLootPickups();
+    // Spawn world loot (BR re-rolls it when the match goes live)
+    const loots = this.pickupSystem.spawnLootPickups(this.rng);
     for (const p of loots) {
       this.state.pickups.push(p);
     }
@@ -111,7 +124,7 @@ export class GameRoom extends Room<RoomState> {
 
     this.onMessage("fire_projectile", (client, data: { weaponId: number; yaw: number; pitch: number }) => {
       const entry = this.playerEntries.get(client.sessionId);
-      if (!entry || !entry.schema.alive) return;
+      if (!entry || !entry.schema.alive || entry.schema.dropState !== DROP_STATE.NONE) return;
       this.projectileSystem.spawn(
         client.sessionId, data.weaponId,
         entry.schema.x, entry.schema.y + 1.5, entry.schema.z,
@@ -173,6 +186,8 @@ export class GameRoom extends Room<RoomState> {
       schema.equippedMag.currentBullets = ak.magCapacity;
     }
 
+    if (this.isBR) resetToStartingKit(schema);
+
     this.state.players.set(client.sessionId, schema);
     console.log(`[GameRoom] Player joined — id=${client.sessionId.slice(0,8)} total=${this.totalPlayers+1} mode=${this.state.gameMode}`);
     this.playerEntries.set(client.sessionId, {
@@ -199,20 +214,24 @@ export class GameRoom extends Room<RoomState> {
             this.physics.addPlayerBody(id, botSpawn.x, botSpawn.z);
             this.aliveCount++;
             this.state.aliveCount = this.aliveCount;
+            // BR: everyone, bots included, starts with only a knife and loots up
+            if (this.isBR) resetToStartingKit(botSchema);
           },
         );
       }
     }
 
     // Start warmup/round once MIN_PLAYERS_TO_START are connected
-    if (!this.matchStarted && this.totalPlayers >= MIN_PLAYERS_TO_START) {
+    // (bots count toward the minimum, so a solo human still gets a match)
+    if (!this.matchStarted && this.playerEntries.size >= MIN_PLAYERS_TO_START) {
       if (this.roundSystem) {
         this.matchStarted = true;
         this.roundSystem.startMatch(this.playerEntries);
-      } else {
+      } else if (this.state.phase === 0) {
         this.state.phase = 1; // warmup
       }
     }
+    this.state.totalPlayers = this.playerEntries.size;
   }
 
   onLeave(client: Client) {
@@ -230,8 +249,10 @@ export class GameRoom extends Room<RoomState> {
     this.state.aliveCount = this.aliveCount;
   }
 
-  private tick(dt: number) {
-    if (dt > 0.2) dt = 0.2; // clamp runaway delta
+  /** @param deltaMs milliseconds since the last tick (Colyseus simulation interval) */
+  private tick(deltaMs: number) {
+    const dt = Math.min(deltaMs, 200); // ms, clamped against runaway deltas
+    const dtSec = dt / 1000;
     const now = Date.now();
     this.state.tick++;
 
@@ -242,14 +263,19 @@ export class GameRoom extends Room<RoomState> {
       console.log(`[GameRoom] tick=${this.state.tick} mode=${this.state.gameMode} humans=${humans} bots=${bots} alive=${this.aliveCount} phase=${this.state.phase}`);
     }
     // BR phase/zone management — only for BR modes
-    if (this.state.gameMode === "game" || this.state.gameMode === "br_squads") {
-      this.updateBRPhase(dt); // dt is already in ms
+    if (this.isBR) {
+      this.updateBRPhase(dt);
+      this.dropSystem.update(dtSec, this.playerEntries, (id, x, y, z) => {
+        this.physics.teleportPlayer(id, x, y, z);
+        const client = this.clients.find(c => c.sessionId === id);
+        if (client) client.send("landed", { x, z });
+      });
     }
 
     // ── Fall-off-edge detection — teleport to random spawn ──────────────────
     const EDGE = WORLD_SIZE / 2 - 2; // within 2m of cliff = fell off
     for (const [, entry] of this.playerEntries) {
-      if (!entry.schema.alive) continue;
+      if (!entry.schema.alive || entry.schema.dropState !== DROP_STATE.NONE) continue;
       if (Math.abs(entry.schema.x) > EDGE || Math.abs(entry.schema.z) > EDGE ||
           entry.schema.y < -5) { // also catch falling below ground
         const spawn = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
@@ -263,7 +289,7 @@ export class GameRoom extends Room<RoomState> {
 
     // ── Round system tick ───────────────────────────────────────────────────
     if (this.roundSystem) {
-      this.roundSystem.tick(dt, this.playerEntries, (event, data) => {
+      this.roundSystem.tick(dtSec, this.playerEntries, (event, data) => {
         this.broadcast(event, data);
       });
     }
@@ -322,10 +348,17 @@ export class GameRoom extends Room<RoomState> {
     // Bots reuse their last input on off-ticks; movement is still 20 Hz so
     // physics stays smooth — only the AI decision rate drops.
     if (this.state.tick % 2 === 0) {
-      const botInputs = this.botSystem.generateInputs(dt, this.playerEntries, Array.from(this.state.pickups).filter((p): p is import("goon-shared").PickupSchema => !!p));
+      const zone = this.isBR && this.matchStarted
+        ? { x: this.state.zoneNextX, z: this.state.zoneNextZ, radius: this.state.zoneNextRadius }
+        : undefined;
+      const botInputs = this.botSystem.generateInputs(
+        dtSec * 2, this.playerEntries,
+        Array.from(this.state.pickups).filter((p): p is import("goon-shared").PickupSchema => !!p),
+        zone,
+      );
       for (const [botId, snap] of botInputs) {
         const entry = this.playerEntries.get(botId);
-        if (entry) entry.lastInput = snap;
+        if (entry) entry.lastInput = { ...snap, dt: dtSec }; // one movement step per server tick
       }
     }
 
@@ -344,13 +377,13 @@ export class GameRoom extends Room<RoomState> {
 
     // ── Weapons ─────────────────────────────────────────────────────────────
     this.weaponSystem.update(
-      this.playerEntries, now, dt,
-      (shooterId, yaw, pitch, weaponId) => {
+      this.playerEntries, now, dtSec,
+      (shooterId, yaw, pitch, weaponId, spread) => {
         const entry = this.playerEntries.get(shooterId);
         const hits = this.damageSystem.processHitscan(
           shooterId, yaw, pitch, weaponId,
           this.playerEntries, this.state.tick,
-          entry?.rtt ?? 100,
+          entry?.rtt ?? 100, spread,
         );
         if (hits.length) {
           for (const { targetId, damage, isHeadshot } of hits) {
@@ -380,7 +413,7 @@ export class GameRoom extends Room<RoomState> {
     );
 
     // ── Projectiles ─────────────────────────────────────────────────────────
-    this.projectileSystem.update(dt, (proj) => {
+    this.projectileSystem.update(dtSec, (proj) => {
       const def = WEAPONS.find(w => w.id === proj.weaponId);
       if (!def) return;
       if (def.splashRadius > 0) {
@@ -399,7 +432,7 @@ export class GameRoom extends Room<RoomState> {
       this.ammoRespawnMs += dt; // dt is already in ms
       if (this.ammoRespawnMs >= 180_000) {
         this.ammoRespawnMs = 0;
-        const wave = this.pickupSystem.spawnAmmoWave();
+        const wave = this.pickupSystem.spawnAmmoWave(this.rng);
         for (const p of wave) this.state.pickups.push(p);
         console.log(`[GameRoom] Ammo wave spawned — ${wave.length} pickups`);
       }
@@ -430,34 +463,49 @@ export class GameRoom extends Room<RoomState> {
     }
 
     // ── Zone damage — BR modes only ─────────────────────────────────────────
-    const isBR = this.state.gameMode === "game" || this.state.gameMode === "br_squads";
-    if (isBR) {
-      const phase = ZONE_PHASES[this.zonePhaseIndex];
-      if (phase && phase.damagePerSec > 0) {
-        this.damageSystem.processZoneDamage(
-          this.playerEntries,
-          this.state.zoneCenterX,
-          this.state.zoneCenterZ,
-          this.state.zoneRadius,
-          this.state.zoneDamagePerSec,
-          dt,
-        );
-        this.updateAliveCount();
+    if (this.isBR && this.matchStarted && !this.matchOver && this.state.zoneDamagePerSec > 0) {
+      const before = this.aliveSnapshot();
+      this.damageSystem.processZoneDamage(
+        this.playerEntries,
+        this.state.zoneCenterX,
+        this.state.zoneCenterZ,
+        this.state.zoneRadius,
+        this.state.zoneDamagePerSec,
+        dtSec,
+      );
+      // Players who die to the zone still leave their loot behind
+      for (const [id, entry] of this.playerEntries) {
+        if (before.has(id) && !entry.schema.alive) {
+          for (const drop of this.damageSystem.createDeathDrops(entry.schema)) this.state.pickups.push(drop);
+          this.broadcast("hit", {
+            targetId: id, shooterId: "", health: 0, damage: 0, isHeadshot: false,
+            killerX: entry.schema.x, killerY: entry.schema.y, killerZ: entry.schema.z, killerYaw: 0,
+            killerName: "The zone", victimName: this.displayName(id),
+          });
+        }
       }
+      this.updateAliveCount();
     }
 
     // ── Win condition (BR only — TDM/DM use score targets or run indefinitely) ──
-    const isBRMode = this.state.gameMode === "game" || this.state.gameMode === "br_squads";
-    if (isBRMode && this.matchStarted && !this.matchOver && this.aliveCount <= 1) {
+    if (this.isBR && this.matchStarted && !this.matchOver && this.aliveCount <= 1) {
       this.matchOver = true;
       this.state.phase = 4; // match_over
-      for (const [, entry] of this.playerEntries) {
+      let winnerId = "";
+      for (const [id, entry] of this.playerEntries) {
         if (entry.schema.alive && entry.schema.placement === 0) {
           entry.schema.placement = 1; // winner
+          winnerId = id;
         }
       }
-      this.broadcast("match_over", {});
+      this.broadcast("match_over", { winnerId, winnerName: winnerId ? this.displayName(winnerId) : "" });
     }
+  }
+
+  private aliveSnapshot(): Set<string> {
+    const alive = new Set<string>();
+    for (const [id, e] of this.playerEntries) if (e.schema.alive) alive.add(id);
+    return alive;
   }
 
   private displayName(sessionId: string): string {
@@ -477,47 +525,55 @@ export class GameRoom extends Room<RoomState> {
 
   private updateBRPhase(dtMs: number) {
     switch (this.state.phase) {
-      case 1: { // warmup
+      case 1: { // warmup — run around the lobby, nothing counts yet
         this.warmupMs += dtMs;
-        this.state.matchTimeRemaining = Math.ceil((WARMUP_DURATION_MS - this.warmupMs) / 1000);
-        if (this.warmupMs >= WARMUP_DURATION_MS) {
-          this.state.phase = 2;
-          this.matchStarted = true;
-          this.zonePhaseIndex = 0;
-          this.zonePhaseMs = 0;
-          const p = ZONE_PHASES[0];
-          this.state.zoneRadius = p.radius;
-          this.state.zoneTargetRadius = p.targetRadius;
-          this.state.zoneShrinkSpeed = p.shrinkSpeed;
-          this.state.zoneDamagePerSec = p.damagePerSec;
-        }
+        this.state.matchTimeRemaining = Math.max(0, Math.ceil((WARMUP_DURATION_MS - this.warmupMs) / 1000));
+        if (this.warmupMs >= WARMUP_DURATION_MS) this.startBRMatch();
         break;
       }
-      case 2: // live — waiting phase before zone starts shrinking
-      case 3: { // zone_shrinking
+      case 2: // live — waiting at the current radius
+      case 3: { // zone shrinking toward the next circle
         if (this.zonePhaseIndex >= ZONE_PHASES.length) break;
         const phase = ZONE_PHASES[this.zonePhaseIndex];
         this.zonePhaseMs += dtMs;
 
         if (this.state.phase === 2) {
-          // Waiting at current radius
-          this.state.matchTimeRemaining = Math.ceil((phase.waitMs - this.zonePhaseMs) / 1000);
+          this.state.matchTimeRemaining = Math.max(0, Math.ceil((phase.waitMs - this.zonePhaseMs) / 1000));
           if (this.zonePhaseMs >= phase.waitMs) {
             this.state.phase = 3;
             this.state.zoneDamagePerSec = phase.damagePerSec;
+            this.zoneStartX = this.state.zoneCenterX;
+            this.zoneStartZ = this.state.zoneCenterZ;
+            this.zoneStartRadius = this.state.zoneRadius;
+            if (phase.targetRadius < this.state.zoneRadius - 0.01) {
+              this.broadcast("zone_shrinking", { phase: this.zonePhaseIndex });
+              this.spawnSupplyDrop();
+            }
           }
         } else {
-          // Shrinking
+          // Shrink the radius and slide the centre toward the next circle together
           const shrinkAmount = phase.shrinkSpeed * (dtMs / 1000);
           this.state.zoneRadius = Math.max(phase.targetRadius, this.state.zoneRadius - shrinkAmount);
+          const span = this.zoneStartRadius - phase.targetRadius;
+          const shrinks = span > 0.01;
+          if (shrinks) {
+            const t = (this.zoneStartRadius - this.state.zoneRadius) / span;
+            this.state.zoneCenterX = this.zoneStartX + (this.state.zoneNextX - this.zoneStartX) * t;
+            this.state.zoneCenterZ = this.zoneStartZ + (this.state.zoneNextZ - this.zoneStartZ) * t;
+          }
+          const remaining = phase.shrinkSpeed > 0 ? (this.state.zoneRadius - phase.targetRadius) / phase.shrinkSpeed : 0;
+          this.state.matchTimeRemaining = Math.max(0, Math.ceil(remaining));
+
           if (this.state.zoneRadius <= phase.targetRadius) {
-            // Move to next phase
+            if (shrinks) {
+              this.state.zoneCenterX = this.state.zoneNextX;
+              this.state.zoneCenterZ = this.state.zoneNextZ;
+            }
             this.zonePhaseIndex++;
+            this.state.zonePhaseIndex = this.zonePhaseIndex;
             this.zonePhaseMs = 0;
             if (this.zonePhaseIndex < ZONE_PHASES.length) {
-              const next = ZONE_PHASES[this.zonePhaseIndex];
-              this.state.zoneTargetRadius = next.targetRadius;
-              this.state.zoneShrinkSpeed = next.shrinkSpeed;
+              this.planZonePhase(this.zonePhaseIndex);
               this.state.phase = 2;
             }
           }
@@ -527,24 +583,86 @@ export class GameRoom extends Room<RoomState> {
     }
   }
 
+  /** Set up the given zone phase: its shrink speed and where the next circle will be. */
+  private planZonePhase(index: number) {
+    const p = ZONE_PHASES[index];
+    this.state.zoneTargetRadius = p.targetRadius;
+    this.state.zoneShrinkSpeed = p.shrinkSpeed;
+    // Damage from the previous phase keeps ticking while waiting
+    if (index === 0) this.state.zoneDamagePerSec = p.damagePerSec;
+
+    // Preview the next circle that actually shrinks, so players always know where to head
+    let j = index;
+    while (j < ZONE_PHASES.length && ZONE_PHASES[j].targetRadius >= this.state.zoneRadius - 0.01) j++;
+    if (j >= ZONE_PHASES.length || this.zonePlannedFor === j) return;
+    this.zonePlannedFor = j;
+    const target = ZONE_PHASES[j].targetRadius;
+    const next = pickNextZoneCenter(
+      this.state.zoneCenterX, this.state.zoneCenterZ,
+      this.state.zoneRadius, target, this.rng,
+    );
+    this.state.zoneNextX = next.x;
+    this.state.zoneNextZ = next.z;
+    this.state.zoneNextRadius = target;
+  }
+
+  /** Warmup is over: fresh loot, everyone back to a knife, board the drop ship. */
+  private startBRMatch() {
+    this.state.phase = 2;
+    this.matchStarted = true;
+    this.lock(); // late joiners get a fresh lobby instead of spectating a match in progress
+
+    // Re-roll all ground loot so warmup looting gives no head start
+    this.state.pickups.splice(0, this.state.pickups.length);
+    for (const p of this.pickupSystem.spawnLootPickups(this.rng)) this.state.pickups.push(p);
+
+    for (const [, entry] of this.playerEntries) resetToStartingKit(entry.schema);
+    this.respawnTimers.clear();
+    this.updateAliveCount();
+    this.state.totalPlayers = this.playerEntries.size;
+
+    // Zone starts as the whole map
+    const p0 = ZONE_PHASES[0];
+    this.zonePhaseIndex = 0;
+    this.state.zonePhaseIndex = 0;
+    this.zonePhaseMs = 0;
+    this.state.zoneCenterX = 0;
+    this.state.zoneCenterZ = 0;
+    this.state.zoneRadius = p0.radius;
+    this.zonePlannedFor = -1;
+    this.planZonePhase(0);
+
+    this.dropSystem.begin(this.playerEntries, this.rng);
+    this.broadcast("match_start", {});
+    console.log(`[GameRoom] BR match live — ${this.aliveCount} players dropping`);
+  }
+
+  /** A crate of high-tier loot lands somewhere inside the next circle. */
+  private spawnSupplyDrop() {
+    const r = Math.sqrt(this.rng()) * this.state.zoneNextRadius * 0.8;
+    const a = this.rng() * Math.PI * 2;
+    const x = this.state.zoneNextX + Math.cos(a) * r;
+    const z = this.state.zoneNextZ + Math.sin(a) * r;
+    for (const p of this.pickupSystem.spawnSupplyDrop(x, z, this.rng)) this.state.pickups.push(p);
+    this.broadcast("supply_drop", { x, z });
+  }
+
   private updateAliveCount() {
     let count = 0;
-    let placement = this.totalPlayers;
+    for (const [, entry] of this.playerEntries) if (entry.schema.alive) count++;
     for (const [sessionId, entry] of this.playerEntries) {
-      if (entry.schema.alive) {
-        count++;
-      } else {
-        if (entry.schema.placement === 0 && this.state.gameMode === "br") {
-          entry.schema.placement = placement--;
-        }
-        // TDM/DM: queue respawn for ALL players (humans and bots)
-        if ((this.state.gameMode === "tdm" || this.state.gameMode === "dm") && !this.respawnTimers.has(sessionId)) {
-          this.respawnTimers.set(sessionId, 3000); // 3s respawn
-          if (this.state.gameMode === "tdm") {
-            const killerTeam = this.findKillerTeam(sessionId);
-            if (killerTeam === 1) this.state.teamRedScore  = Math.min(255, this.state.teamRedScore + 1);
-            if (killerTeam === 2) this.state.teamBlueScore = Math.min(255, this.state.teamBlueScore + 1);
-          }
+      if (entry.schema.alive) continue;
+      // BR: everyone eliminated in the same tick shares the next placement
+      if (this.isBR && this.matchStarted && entry.schema.placement === 0) {
+        entry.schema.placement = Math.min(255, count + 1);
+      }
+      // TDM/DM: queue respawn for ALL players (humans and bots)
+      if ((this.state.gameMode === "tdm" || this.state.gameMode === "dm") && !this.respawnTimers.has(sessionId)) {
+        this.respawnTimers.set(sessionId, 3000); // 3s respawn
+        if (this.state.gameMode === "tdm") {
+          const killerTeam = this.findKillerTeam(sessionId);
+          if (killerTeam === 1) this.state.teamRedScore  = Math.min(255, this.state.teamRedScore + 1);
+          if (killerTeam === 2) this.state.teamBlueScore = Math.min(255, this.state.teamBlueScore + 1);
         }
       }
     }

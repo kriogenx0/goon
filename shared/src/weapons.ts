@@ -401,3 +401,108 @@ export function getRecoil(def: WeaponDef): number {
 
 export const WEAPON_COUNT = WEAPONS.length;
 export const AMMO_TYPE_COUNT = AMMO_TYPES.length;
+
+// ── Ballistics ────────────────────────────────────────────────────────────────
+// Gun feel lives here: how far a gun reaches, how damage falls off, how many
+// pellets it fires, and how accurate it is moving vs. standing vs. aiming.
+
+export interface Ballistics {
+  /** Hitscan reach in metres. */
+  range: number;
+  /** Full damage up to this distance, then linear falloff to `minDamageMult` at `range`. */
+  falloffStart: number;
+  minDamageMult: number;
+  /** Shotguns fire several pellets; damage is split between them. */
+  pellets: number;
+  /** Per-pellet damage multiplier applied to def.damage / pellets (shotguns hit harder point-blank). */
+  pelletDamageMult: number;
+  /** Cone half-angle in radians while standing still, hip-fire. */
+  baseSpread: number;
+  /** Extra spread while moving. */
+  moveSpread: number;
+  /** Spread added per shot (sustained-fire bloom) and its cap. */
+  bloomPerShot: number;
+  maxBloom: number;
+  /** Bloom recovered per second when not firing. */
+  bloomRecovery: number;
+  /** Multiplier applied to spread when aiming down sights. */
+  adsSpreadMult: number;
+  headshotMult: number;
+}
+
+const CATEGORY_BALLISTICS: Record<string, Omit<Ballistics, "range" | "falloffStart"> & { rangeMult: number; falloffFrac: number }> = {
+  pistol:    { rangeMult: 1.4, falloffFrac: 0.35, minDamageMult: 0.55, pellets: 1, pelletDamageMult: 1, baseSpread: 0.010, moveSpread: 0.030, bloomPerShot: 0.010, maxBloom: 0.05, bloomRecovery: 0.15, adsSpreadMult: 0.45, headshotMult: 2.0 },
+  smg:       { rangeMult: 1.5, falloffFrac: 0.30, minDamageMult: 0.50, pellets: 1, pelletDamageMult: 1, baseSpread: 0.016, moveSpread: 0.020, bloomPerShot: 0.004, maxBloom: 0.05, bloomRecovery: 0.18, adsSpreadMult: 0.55, headshotMult: 1.6 },
+  rifle:     { rangeMult: 2.5, falloffFrac: 0.40, minDamageMult: 0.65, pellets: 1, pelletDamageMult: 1, baseSpread: 0.012, moveSpread: 0.040, bloomPerShot: 0.004, maxBloom: 0.045, bloomRecovery: 0.14, adsSpreadMult: 0.35, headshotMult: 1.8 },
+  sniper:    { rangeMult: 2.5, falloffFrac: 0.60, minDamageMult: 0.85, pellets: 1, pelletDamageMult: 1, baseSpread: 0.045, moveSpread: 0.080, bloomPerShot: 0.020, maxBloom: 0.06, bloomRecovery: 0.10, adsSpreadMult: 0.04, headshotMult: 2.5 },
+  shotgun:   { rangeMult: 1.2, falloffFrac: 0.25, minDamageMult: 0.20, pellets: 8, pelletDamageMult: 1.4, baseSpread: 0.075, moveSpread: 0.015, bloomPerShot: 0.000, maxBloom: 0.00, bloomRecovery: 1.00, adsSpreadMult: 0.80, headshotMult: 1.5 },
+  oldschool: { rangeMult: 2.0, falloffFrac: 0.45, minDamageMult: 0.70, pellets: 1, pelletDamageMult: 1, baseSpread: 0.012, moveSpread: 0.045, bloomPerShot: 0.020, maxBloom: 0.05, bloomRecovery: 0.12, adsSpreadMult: 0.25, headshotMult: 2.2 },
+  scifi:     { rangeMult: 2.0, falloffFrac: 0.60, minDamageMult: 0.80, pellets: 1, pelletDamageMult: 1, baseSpread: 0.008, moveSpread: 0.020, bloomPerShot: 0.003, maxBloom: 0.03, bloomRecovery: 0.20, adsSpreadMult: 0.40, headshotMult: 1.6 },
+  explosive: { rangeMult: 1.0, falloffFrac: 1.00, minDamageMult: 1.00, pellets: 1, pelletDamageMult: 1, baseSpread: 0.000, moveSpread: 0.000, bloomPerShot: 0.000, maxBloom: 0.00, bloomRecovery: 1.00, adsSpreadMult: 1.00, headshotMult: 1.0 },
+  melee:     { rangeMult: 1.0, falloffFrac: 1.00, minDamageMult: 1.00, pellets: 1, pelletDamageMult: 1, baseSpread: 0.000, moveSpread: 0.000, bloomPerShot: 0.000, maxBloom: 0.00, bloomRecovery: 1.00, adsSpreadMult: 1.00, headshotMult: 1.0 },
+};
+
+export function getBallistics(def: WeaponDef): Ballistics {
+  const c = CATEGORY_BALLISTICS[def.category] ?? CATEGORY_BALLISTICS.rifle;
+  const range = def.maxRange * c.rangeMult;
+  const pellets = def.name === "sawnoff" ? 10 : c.pellets;
+  return {
+    range,
+    falloffStart: range * c.falloffFrac,
+    minDamageMult: c.minDamageMult,
+    pellets,
+    pelletDamageMult: c.pelletDamageMult,
+    baseSpread: def.name === "sawnoff" ? c.baseSpread * 1.6 : c.baseSpread,
+    moveSpread: c.moveSpread,
+    bloomPerShot: c.bloomPerShot,
+    maxBloom: c.maxBloom,
+    bloomRecovery: c.bloomRecovery,
+    adsSpreadMult: c.adsSpreadMult,
+    headshotMult: c.headshotMult,
+  };
+}
+
+/** Attachment bits — mirrored in battleRoyale.ts ATTACHMENTS (kept here to avoid an import cycle). */
+const ATT_GRIP = 1 << 0, ATT_BARREL = 1 << 1, ATT_SCOPE = 1 << 2;
+
+/** Damage of one pellet/bullet at `distance` metres (before headshot and armor). */
+export function damageAtRange(def: WeaponDef, distance: number, attachmentMask = 0): number {
+  const b = getBallistics(def);
+  const perPellet = b.pellets > 1 ? (def.damage * b.pelletDamageMult) / b.pellets : def.damage;
+  const barrel = (attachmentMask & ATT_BARREL) !== 0;
+  const falloffStart = barrel ? Math.min(b.range, b.falloffStart * 1.35) : b.falloffStart;
+  if (distance <= falloffStart) return perPellet;
+  if (distance >= b.range) return perPellet * b.minDamageMult;
+  const t = (distance - falloffStart) / Math.max(0.001, b.range - falloffStart);
+  return perPellet * (1 - t * (1 - b.minDamageMult));
+}
+
+export interface SpreadContext {
+  moving: boolean;
+  crouched: boolean;
+  ads: boolean;
+  airborne: boolean;
+  bloom: number;
+  attachments: number;
+}
+
+/** Cone half-angle (radians) for the next shot. */
+export function computeSpread(def: WeaponDef, ctx: SpreadContext): number {
+  const b = getBallistics(def);
+  let s = b.baseSpread + ctx.bloom;
+  if (ctx.moving) s += b.moveSpread;
+  if (ctx.airborne) s += b.moveSpread * 2;
+  if (ctx.crouched) s *= 0.75;
+  if (ctx.ads) {
+    s *= b.adsSpreadMult;
+    if ((ctx.attachments & ATT_SCOPE) !== 0 && b.pellets === 1) s *= 0.6;
+  }
+  if ((ctx.attachments & ATT_GRIP) !== 0) s *= 0.6;
+  return Math.max(0, s);
+}
+
+/** Recoil kick including attachments (client camera kick). */
+export function getRecoilWithAttachments(def: WeaponDef, attachmentMask: number): number {
+  const r = getRecoil(def);
+  return (attachmentMask & ATT_GRIP) !== 0 ? r * 0.6 : r;
+}

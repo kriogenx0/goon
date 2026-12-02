@@ -1,5 +1,5 @@
 import { Scene, MeshBuilder, StandardMaterial, Color3, Mesh, Vector3, TransformNode, Animation, AbstractMesh } from "@babylonjs/core";
-import { PickupSchema, WEAPONS } from "goon-shared";
+import { PickupSchema, pickupWeaponDef, RARITY_COLORS, Rarity, ATTACHMENTS, AttachmentName } from "goon-shared";
 import { AssetManager } from "../scene/AssetManager";
 
 export class Pickup {
@@ -17,12 +17,16 @@ export class Pickup {
 
     // Build a human-readable label
     if (schema.kind === "weapon") {
-      const def = WEAPONS.find(w => w.ammoType === schema.weaponType);
-      this.label = def ? def.displayName : schema.weaponType;
+      const def = pickupWeaponDef(schema);
+      const tier = schema.rarity ? ` [${schema.rarity}]` : "";
+      this.label = def ? `${def.displayName}${tier}` : schema.weaponType;
     } else if (schema.kind === "magazine") {
       this.label = `${schema.weaponType} magazine`;
     } else if (schema.kind === "loose_bullets") {
       this.label = `${schema.quantity} ${schema.weaponType} rounds`;
+    } else if (schema.kind === "attachment") {
+      const att = ATTACHMENTS[schema.attachment as AttachmentName];
+      this.label = att ? `${att.displayName} — ${att.description}` : "Attachment";
     } else if (schema.kind === "healthkit") {
       this.label = `Health Kit (+${schema.quantity})`;
     } else if (schema.kind === "armor") {
@@ -39,8 +43,11 @@ export class Pickup {
 
     if (schema.kind === "weapon") {
       this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.5, height: 0.1, depth: 0.18 }, scene);
-      mat.emissiveColor = new Color3(0.3, 0.6, 0.3);
-      mat.diffuseColor  = new Color3(0.2, 0.5, 0.2);
+      // Tint by loot tier so good guns stand out from across the room
+      const tierColor = Color3.FromHexString(RARITY_COLORS[(schema.rarity || "common") as Rarity] ?? "#c8c8c8");
+      mat.emissiveColor = tierColor.scale(0.6);
+      mat.diffuseColor  = tierColor.scale(0.5);
+      this.addRarityGlow(scene, tierColor, schema.rarity as Rarity);
     } else if (schema.kind === "magazine") {
       this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.06, height: 0.14, depth: 0.03 }, scene);
       mat.emissiveColor = new Color3(0.6, 0.6, 0.1);
@@ -51,6 +58,10 @@ export class Pickup {
       mat.diffuseColor  = new Color3(0.7, 0.1, 0.1);
       // Try loading the can GLB model
       this.tryLoadPropModel(scene, "healthkit_can", 0.002);
+    } else if (schema.kind === "attachment") {
+      this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.16, height: 0.08, depth: 0.16 }, scene);
+      mat.emissiveColor = new Color3(0.2, 0.7, 0.9);
+      mat.diffuseColor  = new Color3(0.1, 0.5, 0.7);
     } else if (schema.kind === "armor") {
       this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.20, height: 0.24, depth: 0.06 }, scene);
       mat.emissiveColor = new Color3(0.1, 0.4, 0.8);
@@ -98,9 +109,23 @@ export class Pickup {
 
     // For weapon pickups: try to load the GLTF model and swap it in
     if (schema.kind === "weapon") {
-      const def = WEAPONS.find(w => w.ammoType === schema.weaponType);
+      const def = pickupWeaponDef(schema);
       if (def) this.tryLoadWeaponModel(scene, def.name);
     }
+  }
+
+  /** A faint light column over rare-and-better guns so they read at a distance. */
+  private addRarityGlow(scene: Scene, color: Color3, rarity: Rarity) {
+    if (rarity !== "rare" && rarity !== "epic" && rarity !== "legendary") return;
+    const beam = MeshBuilder.CreateCylinder(`pickup_beam_${this.id}`, { height: 2.2, diameter: 0.06, tessellation: 6 }, scene);
+    const bm = new StandardMaterial(`pickup_beamMat_${this.id}`, scene);
+    bm.emissiveColor = color;
+    bm.disableLighting = true;
+    bm.alpha = rarity === "rare" ? 0.25 : 0.45;
+    beam.material = bm;
+    beam.isPickable = false;
+    beam.position.y = 1.1;
+    beam.parent = this.root;
   }
 
   private async tryLoadWeaponModel(scene: Scene, weaponName: string) {

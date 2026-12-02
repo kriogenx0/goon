@@ -7,6 +7,7 @@ import { WeaponSlotsUI } from "./WeaponSlotsUI";
 import { Scoreboard, PlayerRow } from "./Scoreboard";
 import { BuyMenu } from "./BuyMenu";
 import { RoundHUD } from "./RoundHUD";
+import { BRHUD } from "./BRHUD";
 
 interface KillFeedEntry { killer: string; victim: string; weapon: string; time: number }
 
@@ -44,6 +45,7 @@ export class HUD {
   scoreboard!: Scoreboard;
   buyMenu!: BuyMenu;
   roundHUD!: RoundHUD;
+  brHud!: BRHUD;
   gameMode = "br";
   // Round state (synced from server)
   roundPhase = 0; roundNumber = 0; tScore = 0; ctScore = 0;
@@ -102,6 +104,7 @@ export class HUD {
     this.scoreboard  = new Scoreboard(this.adt);
     this.buyMenu     = new BuyMenu(this.adt);
     this.roundHUD    = new RoundHUD(this.adt);
+    this.brHud       = new BRHUD(this.adt);
   }
 
   private buildCrosshair() {
@@ -153,7 +156,7 @@ export class HUD {
     setTimeout(() => { this.hitMarker.isVisible = false; }, 150);
   }
 
-  showGameOver() {
+  showGameOver(title = "GAME OVER", subtitle = "", titleColor = "#e33") {
     const banner = document.createElement("div");
     Object.assign(banner.style, {
       position:   "fixed", inset: "0",
@@ -164,7 +167,8 @@ export class HUD {
       zIndex: "50", cursor: "pointer",
     });
     banner.innerHTML = `
-      <div style="font-size:64px;letter-spacing:12px;color:#e33;margin-bottom:16px">GAME OVER</div>
+      <div style="font-size:64px;letter-spacing:12px;color:${titleColor};margin-bottom:16px">${title}</div>
+      ${subtitle ? `<div style="font-size:22px;color:#ddd;margin-bottom:18px">${subtitle}</div>` : ""}
       <div style="font-size:18px;color:#aaa">Click or press Escape to dismiss</div>
     `;
 
@@ -506,6 +510,7 @@ export class HUD {
   }
 
   update() {
+    this.brHud.update();
     const def = WEAPONS.find(w => w.id === this.player.activeWeaponSlot);
 
     // Ammo display
@@ -577,13 +582,15 @@ export class HUD {
     };
     this.gameModeLabel.text = modeLabels[this.gameMode] ?? this.gameMode.toUpperCase();
     this.gameModeLabel.isVisible = true;
-    const phaseLabel = ["", "warmup", "live", "zone", "zone", "game over"][this.phase] ?? "";
+    const phaseLabel = (this.gameMode === "br" || this.gameMode === "squads")
+      ? (["", "warmup — match starts in", "zone shrinks in", "zone closing", "", ""][this.phase] ?? "")
+      : (["", "warmup", "live", "zone", "zone", "game over"][this.phase] ?? "");
     this.phaseText.text = phaseLabel;
 
     // Placement banner — only show when match is over (phase 4)
     if (this.placement > 0 && this.phase === 4) {
       this.placementText.isVisible = true;
-      this.placementText.text = this.placement === 1 ? "WINNER #1" : `#${this.placement}`;
+      this.placementText.text = this.placement === 1 ? "LAST ONE STANDING #1" : `#${this.placement}`;
     } else {
       this.placementText.isVisible = false;
     }

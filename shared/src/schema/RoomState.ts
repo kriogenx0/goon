@@ -17,7 +17,22 @@ export class RoomState extends Schema {
   @type("float32") zoneTargetRadius: number = 200;
   @type("float32") zoneShrinkSpeed: number = 0;
   @type("float32") zoneDamagePerSec: number = 0;
+  // Where the zone is heading next (shown on the minimap as a white ring)
+  @type("float32") zoneNextX: number = 0;
+  @type("float32") zoneNextZ: number = 0;
+  @type("float32") zoneNextRadius: number = 200;
+  @type("uint8")   zonePhaseIndex: number = 0;
+
+  // Drop ship flight path (battle royale drop-in)
+  @type("boolean") dropActive: boolean = false;
+  @type("float32") flightStartX: number = 0;
+  @type("float32") flightStartZ: number = 0;
+  @type("float32") flightEndX: number = 0;
+  @type("float32") flightEndZ: number = 0;
+  @type("float32") flightProgress: number = 0; // 0..1 along the path
+
   @type("uint8")   aliveCount: number = 0;
+  @type("uint8")   totalPlayers: number = 0;
   @type("uint32")  matchTimeRemaining: number = 0;
   @type("string")  gameMode: string = "br";
   @type("uint8")   teamRedScore: number = 0;

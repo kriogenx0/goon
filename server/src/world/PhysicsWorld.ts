@@ -147,6 +147,22 @@ export class PhysicsWorld {
     this.world.createCollider(colDesc);
   }
 
+  /**
+   * True if static world geometry (walls, roofs, ground, cliffs) lies on the
+   * segment from `origin` along unit-ish `dir` for `maxDist` metres. Player
+   * capsules are kinematic bodies and are ignored.
+   */
+  isRayBlocked(origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDist: number): boolean {
+    const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    const ray = new RAPIER.Ray(origin, { x: dir.x / len, y: dir.y / len, z: dir.z / len });
+    const hit = this.world.castRay(
+      ray, Math.max(0, maxDist - 0.3), true,
+      undefined, undefined, undefined, undefined,
+      (c) => !c.parent()?.isKinematic(),
+    );
+    return hit !== null;
+  }
+
   step() {
     this.world.step();
   }

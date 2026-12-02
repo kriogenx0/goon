@@ -1,12 +1,17 @@
-import { PhysicsWorld } from "../world/PhysicsWorld";
-import { PlayerSchema, PickupSchema, WEAPONS, AMMO_TYPES, MagazineSchema, hasWeapon } from "goon-shared";
+import {
+  PlayerSchema, WEAPONS, MagazineSchema, hasWeapon,
+  getBallistics, computeSpread, DROP_STATE, effectiveMagCapacity,
+} from "goon-shared";
 import { InputSnapshot } from "goon-shared";
-import { v4 as uuidv4 } from "uuid";
+import { equipWeapon, isMelee } from "./Loadout";
 
 interface WeaponTimer {
-  reloadProgress: number;  // ms elapsed
+  reloadProgress: number;     // ms elapsed
   loadBulletProgress: number; // ms elapsed toward pressing one bullet
-  lastFireTime: number;    // performance.now() equivalent (ms)
+  lastFireTime: number;       // ms timestamp
+  triggerHeld: boolean;       // semi-autos need the trigger released between shots
+  bloom: number;              // extra spread (radians) from sustained fire
+  lastSwitch: number;         // edge-detect switch input
 }
 
 export class WeaponSystem {
@@ -14,7 +19,10 @@ export class WeaponSystem {
 
   getOrCreateTimer(sessionId: string): WeaponTimer {
     if (!this.timers.has(sessionId)) {
-      this.timers.set(sessionId, { reloadProgress: 0, loadBulletProgress: 0, lastFireTime: 0 });
+      this.timers.set(sessionId, {
+        reloadProgress: 0, loadBulletProgress: 0, lastFireTime: 0,
+        triggerHeld: false, bloom: 0, lastSwitch: -1,
+      });
     }
     return this.timers.get(sessionId)!;
   }
@@ -23,25 +31,28 @@ export class WeaponSystem {
     this.timers.delete(sessionId);
   }
 
+  /**
+   * @param dt seconds since last tick
+   * @param onHitscan called once per trigger pull for hitscan weapons, with the
+   *        spread cone (radians) the shot should be fired with
+   */
   update(
     players: Map<string, { schema: PlayerSchema; lastInput: InputSnapshot | null }>,
     now: number,
     dt: number,
-    onHitscan: (shooterId: string, yaw: number, pitch: number, weaponId: number) => void,
+    onHitscan: (shooterId: string, yaw: number, pitch: number, weaponId: number, spread: number) => void,
   ) {
     for (const [sessionId, { schema, lastInput }] of players) {
       if (!schema.alive || !lastInput) continue;
+      if (schema.dropState !== DROP_STATE.NONE) continue; // no shooting from the drop ship or mid-glide
 
       const timer = this.getOrCreateTimer(sessionId);
-      const weaponId = schema.activeWeaponSlot;
-      const def = WEAPONS.find(w => w.id === weaponId);
-      if (!def) continue;
 
-      // Weapon switching — direct slot (1-9 keys)
+      // Weapon switching — direct slot
       if (lastInput.switchWeapon >= 0 && lastInput.switchWeapon < WEAPONS.length) {
-        const newDef = WEAPONS[lastInput.switchWeapon];
-        if (newDef && hasWeapon(schema, lastInput.switchWeapon)) {
-          schema.activeWeaponSlot = lastInput.switchWeapon;
+        const newDef = WEAPONS.find(w => w.id === lastInput.switchWeapon);
+        if (newDef && hasWeapon(schema, newDef.id) && newDef.id !== schema.activeWeaponSlot) {
+          equipWeapon(schema, newDef);
           timer.reloadProgress = 0;
           timer.loadBulletProgress = 0;
         }
@@ -53,22 +64,30 @@ export class WeaponSystem {
         if (ownedIds.length > 1) {
           const curIdx = ownedIds.indexOf(schema.activeWeaponSlot);
           const nextIdx = (curIdx + lastInput.switchWeaponDelta + ownedIds.length) % ownedIds.length;
-          schema.activeWeaponSlot = ownedIds[nextIdx];
+          const nextDef = WEAPONS.find(w => w.id === ownedIds[nextIdx]);
+          if (nextDef) equipWeapon(schema, nextDef);
           timer.reloadProgress = 0;
           timer.loadBulletProgress = 0;
         }
       }
 
+      const def = WEAPONS.find(w => w.id === schema.activeWeaponSlot);
+      if (!def) continue;
+      const melee = isMelee(def);
+      const ballistics = getBallistics(def);
+
       const dtMs = dt * 1000;
       const isReloading = !!(schema.flags & 0x08);
       const isLoadingBullet = !!(schema.flags & 0x10);
 
+      // Bloom recovers while not firing
+      timer.bloom = Math.max(0, timer.bloom - ballistics.bloomRecovery * dt);
+
       // ── Reload (swap equipped mag for best spare) ────────────────────────
-      if (lastInput.reload && !isReloading && !isLoadingBullet) {
-        // Find a spare mag for this weapon type
+      if (!melee && lastInput.reload && !isReloading && !isLoadingBullet) {
         const spareMag = this.findSpare(schema, def.ammoType);
         if (spareMag && spareMag.currentBullets > 0) {
-          schema.flags |= 0x08; // set reloading bit
+          schema.flags |= 0x08;
           timer.reloadProgress = 0;
         }
       }
@@ -76,34 +95,31 @@ export class WeaponSystem {
       if (isReloading) {
         timer.reloadProgress += dtMs;
         if (timer.reloadProgress >= def.reloadTimeMs) {
-          // Commit the swap
           const spareMag = this.findSpare(schema, def.ammoType);
           if (spareMag) {
-            // Swap: put equipped (maybe empty) into inventory, take spare out
-            const oldEquipped = schema.equippedMag;
-            schema.equippedMag = spareMag;
-            // Replace the spare slot with the old mag
-            const idx = schema.magazines.indexOf(spareMag);
-            if (idx >= 0) (schema.magazines as unknown as MagazineSchema[])[idx] = oldEquipped;
+            // Swap values (not instances) so the schema tree stays consistent
+            const old = { weaponType: schema.equippedMag.weaponType, currentBullets: schema.equippedMag.currentBullets, capacity: schema.equippedMag.capacity };
+            schema.equippedMag.weaponType = spareMag.weaponType;
+            schema.equippedMag.currentBullets = spareMag.currentBullets;
+            schema.equippedMag.capacity = spareMag.capacity;
+            spareMag.weaponType = old.weaponType;
+            spareMag.currentBullets = old.currentBullets;
+            spareMag.capacity = old.capacity;
           }
-          schema.flags &= ~0x08; // clear reloading bit
+          schema.flags &= ~0x08;
           timer.reloadProgress = 0;
         }
       }
 
       // ── Bullet loading (press loose bullets into a spare mag) ────────────
-      if (lastInput.loadBullet && !isReloading) {
+      if (!melee && lastInput.loadBullet && !isReloading) {
         schema.flags |= 0x10;
         timer.loadBulletProgress += dtMs;
         if (timer.loadBulletProgress >= def.loadBulletTimeMs) {
           const spareMag = this.findOrCreateSpareMag(schema, def);
           const looseIdx = def.ammoTypeIndex;
           const looseCount = schema.looseBulletCounts.at(looseIdx) ?? 0;
-          if (
-            spareMag &&
-            spareMag.currentBullets < spareMag.capacity &&
-            looseCount > 0
-          ) {
+          if (spareMag && spareMag.currentBullets < spareMag.capacity && looseCount > 0) {
             spareMag.currentBullets++;
             schema.looseBulletCounts[looseIdx] = looseCount - 1;
           }
@@ -115,27 +131,44 @@ export class WeaponSystem {
       }
 
       // ── Firing ───────────────────────────────────────────────────────────
-      if (lastInput.fire && !isReloading) {
-        const fireIntervalMs = 1000 / def.fireRateHz;
+      const triggerPulled = lastInput.fire && !(schema.flags & 0x08);
+      const canFireThisPull = def.isFullAuto || !timer.triggerHeld;
+      if (triggerPulled && canFireThisPull) {
+        const rateMult = schema.powerupFireRateSecs > 0 ? 2 : 1;
+        const fireIntervalMs = 1000 / (def.fireRateHz * rateMult);
         const elapsed = now - timer.lastFireTime;
-        if (elapsed >= fireIntervalMs && schema.equippedMag.currentBullets > 0) {
-          schema.equippedMag.currentBullets--;
+        const hasRound = melee || schema.equippedMag.currentBullets > 0;
+        if (elapsed >= fireIntervalMs && hasRound) {
+          if (!melee) schema.equippedMag.currentBullets--;
           timer.lastFireTime = now;
+          timer.triggerHeld = true;
           if (def.isHitscan) {
-            onHitscan(sessionId, lastInput.yaw, lastInput.pitch, def.id);
+            const moving = Math.abs(lastInput.moveX) + Math.abs(lastInput.moveZ) > 0.1;
+            const spread = computeSpread(def, {
+              moving,
+              crouched: lastInput.crouch,
+              ads: lastInput.altFire && !lastInput.sprint,
+              airborne: !(schema.flags & 0x01) && lastInput.jump,
+              bloom: timer.bloom,
+              attachments: schema.attachments,
+            });
+            onHitscan(sessionId, lastInput.yaw, lastInput.pitch, def.id, spread);
           }
-          // Projectile weapons handled by ProjectileSystem via a separate message
+          timer.bloom = Math.min(ballistics.maxBloom, timer.bloom + ballistics.bloomPerShot);
+          // Projectile weapons are spawned by ProjectileSystem via a separate message
         }
       }
+      if (!lastInput.fire) timer.triggerHeld = false;
     }
   }
 
   private findSpare(schema: PlayerSchema, ammoType: string): MagazineSchema | null {
+    let best: MagazineSchema | null = null;
     for (let i = 0; i < schema.magazines.length; i++) {
       const m = schema.magazines.at(i);
-      if (m && m.weaponType === ammoType && m.currentBullets > 0) return m;
+      if (m && m.weaponType === ammoType && m.currentBullets > 0 && (!best || m.currentBullets > best.currentBullets)) best = m;
     }
-    return null;
+    return best;
   }
 
   private findOrCreateSpareMag(schema: PlayerSchema, def: typeof WEAPONS[number]): MagazineSchema | null {
@@ -148,7 +181,7 @@ export class WeaponSystem {
       const mag = new MagazineSchema();
       mag.weaponType = def.ammoType;
       mag.currentBullets = 0;
-      mag.capacity = def.magCapacity;
+      mag.capacity = effectiveMagCapacity(def, schema.attachments);
       schema.magazines.push(mag);
       return mag;
     }

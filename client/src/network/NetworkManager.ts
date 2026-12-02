@@ -9,7 +9,8 @@ import { KillCam } from "../scene/KillCam";
 import { Lighting } from "../scene/Lighting";
 import { Reconciler } from "./Reconciler";
 import { HUD } from "../hud/HUD";
-import { InputSnapshot, WEAPONS } from "goon-shared";
+import { InputSnapshot, WEAPONS, DROP_STATE, ZONE_PHASES, isBattleRoyaleMode } from "goon-shared";
+import { DropShip } from "../scene/DropShip";
 import { ZoneVisual } from "../scene/ZoneVisual";
 import { WeaponEffects } from "../scene/WeaponEffects";
 import { PostProcessing } from "../scene/PostProcessing";
@@ -23,6 +24,8 @@ export class NetworkManager {
   private reconciler!: Reconciler;
   private connected = false;
   private zoneVisual!: ZoneVisual;
+  private dropShip!: DropShip;
+  private placementShown = false;
   private effects!: WeaponEffects;
   private pingInterval: ReturnType<typeof setInterval> | null = null;
   private rtt = 100;
@@ -40,6 +43,7 @@ export class NetworkManager {
     this.client = new Client(`ws://${host}:2567`);
     this.reconciler = new Reconciler(localPlayer);
     this.zoneVisual = new ZoneVisual(scene);
+    this.dropShip = new DropShip(scene);
     this.effects = new WeaponEffects(scene);
     // Separate GUI layer for floating damage numbers (above world objects)
     import("@babylonjs/gui").then(({ AdvancedDynamicTexture }) => {
@@ -123,6 +127,27 @@ export class NetworkManager {
           this.localPlayer.powerupSprintSecs   = player.powerupSprintSecs ?? 0;
           this.localPlayer.powerupFireRateSecs = player.powerupFireRateSecs ?? 0;
           this.localPlayer.powerupJumpSecs     = player.powerupJumpSecs ?? 0;
+          this.localPlayer.attachments         = player.attachments ?? 0;
+
+          // Battle royale drop-in: the server flies us until we touch down
+          const dropState = player.dropState ?? 0;
+          this.hud.brHud.dropState = dropState;
+          this.hud.brHud.attachments = player.attachments ?? 0;
+          if (dropState !== DROP_STATE.NONE && player.alive) {
+            this.localPlayer.setAirborneTarget(player.x, player.y, player.z);
+          } else if (this.localPlayer.airborne) {
+            this.localPlayer.land(player.x, player.z);
+          }
+
+          // Eliminated in battle royale: show where we placed
+          if (!player.alive && player.placement > 0 && !this.placementShown
+              && isBattleRoyaleMode(this.room!.state.gameMode) && this.room!.state.phase !== 4) {
+            this.placementShown = true;
+            const total = this.room!.state.totalPlayers || this.room!.state.players.size;
+            setTimeout(() => this.hud.showGameOver(
+              "ELIMINATED", `You placed #${player.placement} of ${total} · ${player.kills} kill${player.kills === 1 ? "" : "s"}`,
+            ), 3500);
+          }
 
           if (!player.alive && !this.localPlayer.dead) {
             this.localPlayer.dead = true;
@@ -230,6 +255,12 @@ export class NetworkManager {
       this.hud.minimap.zoneX      = s.zoneCenterX;
       this.hud.minimap.zoneZ      = s.zoneCenterZ;
       this.hud.minimap.zoneRadius = s.zoneRadius;
+      this.hud.minimap.nextZoneX = s.zoneNextX ?? 0;
+      this.hud.minimap.nextZoneZ = s.zoneNextZ ?? 0;
+      this.hud.minimap.nextZoneRadius = s.zoneNextRadius ?? 0;
+      this.hud.minimap.flightPath = s.dropActive
+        ? { x1: s.flightStartX, z1: s.flightStartZ, x2: s.flightEndX, z2: s.flightEndZ }
+        : null;
       // Round system state
       this.hud.roundPhase    = s.roundPhase ?? 0;
       this.hud.roundNumber   = s.roundNumber ?? 0;
@@ -324,10 +355,37 @@ export class NetworkManager {
       this.effects.explosion(data.x, data.y, data.z, def?.splashRadius ?? 2);
     });
 
-    this.room.onMessage("match_over", () => {
+    this.room.onMessage("match_over", (data: { winnerId?: string; winnerName?: string }) => {
       this.localPlayer.dead = true; // freeze local player movement
       this.hud.scoreboard.show();
+      if (this.room && isBattleRoyaleMode(this.room.state.gameMode)) {
+        const me = this.room.state.players.get(this.room.sessionId);
+        if (data?.winnerId && data.winnerId === this.room.sessionId) {
+          this.hud.showGameOver("LAST ONE STANDING", `#1 of ${this.room.state.totalPlayers} · ${me?.kills ?? 0} kills`, "#ffd36b");
+        } else if (!this.placementShown) {
+          this.hud.showGameOver("MATCH OVER", `${data?.winnerName || "Someone"} was the last one standing · you placed #${me?.placement ?? "?"}`);
+        }
+        return;
+      }
       this.hud.showGameOver();
+    });
+
+    // ── Battle royale announcements ──────────────────────────────────────────
+    this.room.onMessage("match_start", () => {
+      this.hud.minimap.supplyDrops = [];
+      this.hud.brHud.announce("DROP IN", "Press SPACE to jump out of the ship — land, loot, survive");
+      audio.pickup("weapon");
+    });
+    this.room.onMessage("landed", () => {
+      this.hud.brHud.announce("LANDED", "Search buildings for guns, ammo, armor and attachments", 3000);
+    });
+    this.room.onMessage("zone_shrinking", (data: { phase: number }) => {
+      const dps = ZONE_PHASES[data.phase]?.damagePerSec ?? 0;
+      this.hud.brHud.announce("THE ZONE IS CLOSING", `Get inside the white circle · ${dps} damage/sec outside`);
+    });
+    this.room.onMessage("supply_drop", (data: { x: number; z: number }) => {
+      this.hud.minimap.supplyDrops.push({ x: data.x, z: data.z });
+      this.hud.brHud.announce("SUPPLY DROP", "High-tier loot inbound — check the orange marker on the map", 3500);
     });
   }
 
@@ -354,12 +412,24 @@ export class NetworkManager {
     for (const rp of this.remotePlayers.values()) rp.update(now);
     for (const p of this.pickups.values()) p.update(pickupTime);
 
+    const st = this.room?.state;
+    if (st) {
+      this.dropShip.update(!!st.dropActive, st.flightStartX, st.flightStartZ, st.flightEndX, st.flightEndZ, st.flightProgress, _delta);
+      // Remove supply markers once their crate has been looted
+      if (this.hud.minimap.supplyDrops.length) {
+        this.hud.minimap.supplyDrops = this.hud.minimap.supplyDrops.filter(d =>
+          Array.from(st.pickups).some(p => p && p.kind === "armor" && p.quantity === 100 && Math.hypot(p.x - d.x, p.z - d.z) < 3));
+      }
+    }
+
     // Update minimap remote player dots (include teamId for team colour)
     const myTeamId = this.room?.state.players.get(this.room.sessionId)?.teamId ?? 0;
     const dots: Array<{ x: number; z: number; dead?: boolean; ally?: boolean }> = [];
     for (const [sid, rp] of this.remotePlayers.entries()) {
       const schema = this.room?.state.players.get(sid);
       const ally = myTeamId > 0 && schema?.teamId === myTeamId;
+      // Battle royale: no radar — you only see enemies with your eyes
+      if (this.room && isBattleRoyaleMode(this.room.state.gameMode) && !ally && !rp.isDead) continue;
       dots.push({ x: rp.root.position.x, z: rp.root.position.z, dead: rp.isDead, ally });
     }
     this.hud.minimap.remotePlayers = dots;

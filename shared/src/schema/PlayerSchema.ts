@@ -36,6 +36,11 @@ export class PlayerSchema extends Schema {
   @type("uint32") weaponsOwnedLo: number = 0;
   @type("uint32") weaponsOwnedHi: number = 0;
 
+  // Battle royale drop-in: 0 = on foot, 1 = riding the drop ship, 2 = gliding down
+  @type("uint8")  dropState: number = 0;
+  // Attachment bitmask (see ATTACHMENTS in battleRoyale.ts) — applies to every gun carried
+  @type("uint8")  attachments: number = 0;
+
   // The magazine currently loaded in the active weapon
   @type(MagazineSchema) equippedMag: MagazineSchema = new MagazineSchema();
 

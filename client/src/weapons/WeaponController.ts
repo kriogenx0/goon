@@ -1,6 +1,6 @@
 import { Scene, Camera, TargetCamera, Vector3, Ray } from "@babylonjs/core";
 import { LocalPlayer } from "../entities/LocalPlayer";
-import { InputSnapshot, WEAPONS, getRecoil } from "goon-shared";
+import { InputSnapshot, WEAPONS, getRecoilWithAttachments, ATTACHMENTS } from "goon-shared";
 import { HUD } from "../hud/HUD";
 import { WeaponMesh } from "../entities/WeaponMesh";
 import { WeaponEffects } from "../scene/WeaponEffects";
@@ -138,8 +138,10 @@ export class WeaponController {
     const adsTarget = (snap.altFire && !snap.sprint) ? 1 : 0;
     this.adsFactor += (adsTarget - this.adsFactor) * Math.min(1, snap.dt * 12);
     if (this.camera) {
-      // Zoom FOV: normal ~60°, ADS ~40°
-      this.camera.fov = 1.05 - this.adsFactor * 0.42;
+      // Zoom FOV: normal ~60°, ADS ~40°; a 4x scope zooms to ~15° on rifles/snipers
+      const scoped = (this.player.attachments & ATTACHMENTS.scope.bit) !== 0
+        && (def.category === "rifle" || def.category === "sniper" || def.category === "oldschool" || def.category === "scifi");
+      this.camera.fov = 1.05 - this.adsFactor * (scoped ? 0.79 : 0.42);
     }
     if (this.currentMesh) {
       // Pull gun to center when ADS
@@ -154,14 +156,14 @@ export class WeaponController {
       const justFired = (snap.fire && def.isFullAuto && this.lastFireRateTimer <= snap.dt)
                      || (snap.fire && !this.lastFireState && !def.isFullAuto);
       if (snap.fire && def.isFullAuto) {
-        const recoilAmt = getRecoil(def) * snap.dt * effectiveFireRate;
+        const recoilAmt = getRecoilWithAttachments(def, this.player.attachments) * snap.dt * effectiveFireRate;
         this.recoilPitch += recoilAmt;
         this.recoilKickZ += recoilAmt * 0.3;
         // Gunshot audio on rate-limited trigger
         if (this.lastFireRateTimer <= snap.dt) audio.shoot(def.category ?? "rifle");
       } else if (snap.fire && !this.lastFireState) {
-        this.recoilPitch += getRecoil(def);
-        this.recoilKickZ += getRecoil(def) * 0.3;
+        this.recoilPitch += getRecoilWithAttachments(def, this.player.attachments);
+        this.recoilKickZ += getRecoilWithAttachments(def, this.player.attachments) * 0.3;
         audio.shoot(def.category ?? "rifle");
         // Bullet hole: cast a ray from camera into the scene
         this.spawnBulletHole();

@@ -17,6 +17,10 @@ export class LocalPlayer {
   powerupSprintSecs = 0;
   powerupFireRateSecs = 0;
   powerupJumpSecs = 0;
+  /** Battle royale drop-in: while riding the ship or gliding, the server drives our position. */
+  airborne = false;
+  attachments = 0;
+  private airTarget = { x: 0, y: 0, z: 0 };
 
   private world!: RAPIER.World;
   private body!: RAPIER.RigidBody;
@@ -133,6 +137,17 @@ export class LocalPlayer {
     this.camera.rotation.y = snap.yaw;
     this.camera.rotation.x = snap.pitch;
 
+    // Drop-in: follow the server-simulated ship/glide position smoothly
+    if (this.airborne) {
+      const cam = this.camera.position;
+      const k = Math.min(1, snap.dt * 8);
+      cam.x += (this.airTarget.x - cam.x) * k;
+      cam.y += (this.airTarget.y + PLAYER_HEIGHT * EYE_HEIGHT_RATIO - cam.y) * k;
+      cam.z += (this.airTarget.z - cam.z) * k;
+      this.smoothCamY = cam.y;
+      return;
+    }
+
     // Crouch lerp
     const crouchTarget = snap.crouch ? 1 : 0;
     this.crouchFactor += (crouchTarget - this.crouchFactor) * Math.min(1, snap.dt * 5);
@@ -212,7 +227,27 @@ export class LocalPlayer {
     }
   }
 
+  /** Server position update while on the drop ship or gliding. */
+  setAirborneTarget(x: number, y: number, z: number) {
+    if (!this.airborne) {
+      // First update: snap straight there so we don't fly across the map
+      this.camera.position.set(x, y + PLAYER_HEIGHT * EYE_HEIGHT_RATIO, z);
+    }
+    this.airborne = true;
+    this.airTarget = { x, y, z };
+  }
+
+  /** Touchdown: hand control back to local physics at the landing spot. */
+  land(x: number, z: number) {
+    this.airborne = false;
+    this.teleport(x, PLAYER_HEIGHT / 2 + 0.1, z);
+    this.smoothCamY = getTerrainHeight(x, z) + PLAYER_HEIGHT * EYE_HEIGHT_RATIO;
+  }
+
   getPosition() {
+    if (this.airborne) {
+      return { x: this.airTarget.x, y: this.airTarget.y, z: this.airTarget.z };
+    }
     const p = this.body.translation();
     return { x: p.x, y: p.y, z: p.z };
   }

@@ -1,10 +1,57 @@
 import { v4 as uuidv4 } from "uuid";
 import {
-  PlayerSchema, PickupSchema, WEAPONS, MagazineSchema,
-  PICKUP_RADIUS, LOOT_SPAWN_COUNT, WORLD_SIZE,
-  grantWeapon, getTerrainHeight,
+  PlayerSchema, PickupSchema, WEAPONS, MagazineSchema, WeaponDef,
+  PICKUP_RADIUS, WORLD_SIZE,
+  grantWeapon, hasWeapon, getTerrainHeight,
+  Rng, createRng, generateLootSpots, rollWeapon, getWeaponRarity,
+  GROUND_RARITY_WEIGHTS, SUPPLY_DROP_RARITY_WEIGHTS,
+  ATTACHMENTS, ATTACHMENT_NAMES, AttachmentName, effectiveMagCapacity,
+  pickupWeaponDef, lootableWeapons, DROP_STATE,
 } from "goon-shared";
 import { InputSnapshot } from "goon-shared";
+import { MAX_GUNS, equipWeapon, ownedGunIds, removeWeapon, isMelee } from "./Loadout";
+
+const MAX_MAGS_PER_AMMO = 6;
+
+function basePickup(x: number, z: number, yOffset = 0.3): PickupSchema {
+  const p = new PickupSchema();
+  p.id = uuidv4();
+  p.x = x;
+  p.y = getTerrainHeight(x, z) + yOffset;
+  p.z = z;
+  p.collected = false;
+  return p;
+}
+
+export function makeWeaponPickup(def: WeaponDef, x: number, z: number, fillFrac: number): PickupSchema {
+  const p = basePickup(x, z, 0.35);
+  p.kind = "weapon";
+  p.weaponType = def.ammoType;
+  p.weaponId = def.id;
+  p.rarity = getWeaponRarity(def);
+  p.quantity = 1;
+  p.capacity = def.magCapacity;
+  p.bulletCount = Math.max(1, Math.round(def.magCapacity * Math.max(0, Math.min(1, fillFrac))));
+  return p;
+}
+
+export function makeMagazinePickup(def: WeaponDef, x: number, z: number, bullets: number): PickupSchema {
+  const p = basePickup(x, z);
+  p.kind = "magazine";
+  p.weaponType = def.ammoType;
+  p.capacity = def.magCapacity;
+  p.bulletCount = Math.min(def.magCapacity, bullets);
+  p.quantity = p.bulletCount;
+  return p;
+}
+
+export function makeAttachmentPickup(name: AttachmentName, x: number, z: number): PickupSchema {
+  const p = basePickup(x, z);
+  p.kind = "attachment";
+  p.attachment = name;
+  p.quantity = 1;
+  return p;
+}
 
 export class PickupSystem {
   process(
@@ -16,16 +63,16 @@ export class PickupSystem {
       if (pickup.collected) continue;
 
       for (const [, { schema, lastInput }] of players) {
-        if (!schema.alive) continue;
+        if (!schema.alive || schema.dropState !== DROP_STATE.NONE) continue;
 
         const dx = schema.x - pickup.x;
         const dz = schema.z - pickup.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
 
         // Weapons: ONLY collect via E key (interact) — no auto walk-over
-        // Other pickups (ammo, healthkit, armor, magazine): auto-collect on proximity
+        // Other pickups (ammo, healthkit, armor, magazine, attachments): auto-collect on proximity
         const interactCollect = pickup.kind === "weapon" && dist <= PICKUP_RADIUS * 2.0 && lastInput?.interact;
-        const autoCollect = pickup.kind !== "weapon" && dist <= PICKUP_RADIUS;
+        const autoCollect = pickup.kind !== "weapon" && dist <= PICKUP_RADIUS && this.wouldUse(schema, pickup);
 
         if (interactCollect || autoCollect) {
           pickup.collected = true;
@@ -37,59 +84,68 @@ export class PickupSystem {
     }
   }
 
-  private applyPickup(schema: PlayerSchema, pickup: PickupSchema): PickupSchema | null {
+  /** Don't vacuum up things that would be wasted (full health, attachment already owned). */
+  private wouldUse(schema: PlayerSchema, pickup: PickupSchema): boolean {
+    if (pickup.kind === "healthkit") return schema.health < 100;
+    if (pickup.kind === "armor") return schema.armor < 100;
+    if (pickup.kind === "attachment") {
+      const att = ATTACHMENTS[pickup.attachment as AttachmentName];
+      return !!att && (schema.attachments & att.bit) === 0;
+    }
+    if (pickup.kind === "magazine") {
+      const count = Array.from(schema.magazines).filter(m => m?.weaponType === pickup.weaponType).length;
+      return count < MAX_MAGS_PER_AMMO;
+    }
+    return true;
+  }
+
+  applyPickup(schema: PlayerSchema, pickup: PickupSchema): PickupSchema | null {
     if (pickup.kind === "weapon") {
-      const def = WEAPONS.find(w => w.ammoType === pickup.weaponType);
+      const def = pickupWeaponDef(pickup);
       if (!def) return null;
 
-      // Always swap: drop the currently equipped weapon before picking up the new one
-      let droppedWeapon: PickupSchema | null = null;
+      const loaded = pickup.bulletCount > 0 ? pickup.bulletCount : Math.ceil(def.magCapacity / 2);
+      const capacity = Math.max(pickup.capacity || def.magCapacity, effectiveMagCapacity(def, schema.attachments));
 
-      const droppedDef = WEAPONS.find(w => w.id === schema.activeWeaponSlot);
-      if (droppedDef) {
-        // Create a drop pickup at the player's position
-        const drop = new PickupSchema();
-        drop.id = uuidv4();
-        drop.kind = "weapon";
-        drop.weaponType = droppedDef.ammoType;
-        drop.quantity = 1;
-        drop.bulletCount = schema.equippedMag.currentBullets;
-        drop.capacity    = schema.equippedMag.capacity;
-        drop.x = schema.x + (Math.random() - 0.5) * 1.5;
-        drop.y = 0.3;
-        drop.z = schema.z + (Math.random() - 0.5) * 1.5;
-        drop.collected = false;
-        droppedWeapon = drop;
-
-        // Remove the old weapon from bitmask
-        if (schema.activeWeaponSlot < 32)
-          schema.weaponsOwnedLo &= ~(1 << schema.activeWeaponSlot);
-        else
-          schema.weaponsOwnedHi &= ~(1 << (schema.activeWeaponSlot - 32));
+      // Already carrying this gun: take its magazine as spare ammo
+      if (hasWeapon(schema, def.id)) {
+        this.addMagazine(schema, def.ammoType, loaded, capacity);
+        return null;
       }
 
-      // Grant and equip the new weapon
-      grantWeapon(schema, def.id);
-      schema.activeWeaponSlot    = def.id;
-      schema.equippedMag.weaponType = def.ammoType;
-      schema.equippedMag.capacity   = pickup.capacity > 0 ? pickup.capacity : def.magCapacity;
-      schema.equippedMag.currentBullets = pickup.bulletCount > 0
-        ? pickup.bulletCount
-        : Math.ceil(def.magCapacity / 2);
+      // Inventory full: swap out the gun in hand (or the first gun if holding the knife)
+      let droppedWeapon: PickupSchema | null = null;
+      const guns = ownedGunIds(schema);
+      if (guns.length >= MAX_GUNS) {
+        const active = WEAPONS.find(w => w.id === schema.activeWeaponSlot);
+        const dropId = active && !isMelee(active) ? active.id : guns[0];
+        const dropDef = WEAPONS.find(w => w.id === dropId)!;
+        const isActive = dropId === schema.activeWeaponSlot;
+        const drop = makeWeaponPickup(dropDef, schema.x + (Math.random() - 0.5) * 1.5, schema.z + (Math.random() - 0.5) * 1.5, 0);
+        drop.bulletCount = isActive ? schema.equippedMag.currentBullets : 0;
+        drop.capacity = isActive ? schema.equippedMag.capacity : dropDef.magCapacity;
+        if (isActive) {
+          // The dropped gun keeps its loaded magazine
+          schema.equippedMag.weaponType = "";
+          schema.equippedMag.currentBullets = 0;
+          schema.equippedMag.capacity = 0;
+        }
+        removeWeapon(schema, dropId);
+        droppedWeapon = drop;
+      }
 
+      // The new gun's magazine goes in the pouch, then equip loads the fullest one
+      this.addMagazine(schema, def.ammoType, loaded, capacity, true);
+      grantWeapon(schema, def.id);
+      equipWeapon(schema, def);
       return droppedWeapon;
     } else if (pickup.kind === "magazine") {
       const def = WEAPONS.find(w => w.ammoType === pickup.weaponType);
       if (!def) return null;
-      const existing = Array.from(schema.magazines).filter(m => m?.weaponType === pickup.weaponType).length;
-      if (existing < 6) {
-        const mag = new MagazineSchema();
-        mag.weaponType = pickup.weaponType;
-        // Prefer bulletCount/capacity from schema (player drop), else use quantity/def defaults
-        mag.capacity = pickup.capacity > 0 ? pickup.capacity : def.magCapacity;
-        mag.currentBullets = pickup.bulletCount > 0 ? pickup.bulletCount : pickup.quantity;
-        schema.magazines.push(mag);
-      }
+      const base = pickup.capacity > 0 ? pickup.capacity : def.magCapacity;
+      const capacity = (schema.attachments & ATTACHMENTS.extmag.bit) ? Math.min(255, Math.round(base * 1.5)) : base;
+      const bullets = pickup.bulletCount > 0 ? pickup.bulletCount : pickup.quantity;
+      this.addMagazine(schema, pickup.weaponType, bullets, capacity);
     } else if (pickup.kind === "loose_bullets") {
       const def = WEAPONS.find(w => w.ammoType === pickup.weaponType);
       if (!def) return null;
@@ -100,6 +156,12 @@ export class PickupSystem {
       schema.health = Math.min(100, schema.health + pickup.quantity);
     } else if (pickup.kind === "armor") {
       schema.armor = Math.min(100, schema.armor + pickup.quantity);
+    } else if (pickup.kind === "attachment") {
+      const att = ATTACHMENTS[pickup.attachment as AttachmentName];
+      if (att) {
+        schema.attachments |= att.bit;
+        if (pickup.attachment === "extmag") this.applyExtendedMags(schema);
+      }
     } else if (pickup.kind === "powerup_sprint") {
       schema.powerupSprintSecs = 30;
     } else if (pickup.kind === "powerup_firerate") {
@@ -110,185 +172,120 @@ export class PickupSystem {
     return null; // no weapon drop for non-weapon pickups
   }
 
-  spawnLootPickups(): PickupSchema[] {
+  private addMagazine(schema: PlayerSchema, ammoType: string, bullets: number, capacity: number, force = false) {
+    const count = Array.from(schema.magazines).filter(m => m?.weaponType === ammoType).length;
+    if (!force && count >= MAX_MAGS_PER_AMMO) return;
+    const mag = new MagazineSchema();
+    mag.weaponType = ammoType;
+    mag.capacity = Math.min(255, capacity);
+    mag.currentBullets = Math.min(mag.capacity, bullets);
+    schema.magazines.push(mag);
+  }
+
+  /** Extended mags upgrade every magazine you already carry. */
+  private applyExtendedMags(schema: PlayerSchema) {
+    const grow = (m: MagazineSchema) => {
+      if (!m || m.capacity <= 1) return;
+      m.capacity = Math.min(255, Math.round(m.capacity * 1.5));
+    };
+    const active = WEAPONS.find(w => w.id === schema.activeWeaponSlot);
+    if (!isMelee(active)) grow(schema.equippedMag);
+    for (let i = 0; i < schema.magazines.length; i++) {
+      const m = schema.magazines.at(i);
+      if (m) grow(m);
+    }
+  }
+
+  /**
+   * Ground loot for a fresh match. Most of it is inside buildings; guns come
+   * with a spare magazine beside them so a find is always usable.
+   */
+  spawnLootPickups(rng: Rng = createRng(Date.now())): PickupSchema[] {
     const pickups: PickupSchema[] = [];
-    const halfW = WORLD_SIZE / 2 - 10;
-    const GOLDEN = 2.399963;
+    const spots = generateLootSpots(rng);
+    const lootGuns = lootableWeapons();
 
-    // Ground loot: weapons, mags, loose bullets — randomly varied amounts
-    for (let i = 0; i < LOOT_SPAWN_COUNT; i++) {
-      const r = Math.sqrt((i + 1) / LOOT_SPAWN_COUNT) * halfW;
-      const x = r * Math.cos(i * GOLDEN);
-      const z = r * Math.sin(i * GOLDEN);
-      const groundY = getTerrainHeight(x, z);
-      // Skip lake floor (submerged loot)
-      if (groundY < -0.5) continue;
+    for (const spot of spots) {
+      const roll = rng();
+      const weaponChance = spot.indoor ? 0.42 : 0.25;
+      const { x, z } = spot;
 
-      const p = new PickupSchema();
-      p.id = uuidv4();
-      p.x = x; p.y = groundY + 0.3; p.z = z;
-      p.collected = false;
-
-      // Rotate through weapon families deterministically but varied
-      const wIdx = (i * 3 + Math.floor(i / 7)) % WEAPONS.length;
-      const wDef = WEAPONS[wIdx];
-      const roll = i % 4;
-
-      if (roll === 0) {
-        // Weapon + partial magazine (30-90% full)
-        p.kind = "weapon";
-        p.weaponType = wDef.ammoType;
-        p.quantity = 1;
-        p.bulletCount = Math.max(1, Math.floor(wDef.magCapacity * (0.3 + (i % 7) * 0.1)));
-        p.capacity = wDef.magCapacity;
-      } else if (roll === 1) {
-        // Spare magazine — random fill 10-100%
-        p.kind = "magazine";
-        p.weaponType = wDef.ammoType;
-        const fillPct = 0.1 + ((i * 17) % 10) * 0.09;
-        p.bulletCount = Math.max(1, Math.floor(wDef.magCapacity * fillPct));
-        p.capacity = wDef.magCapacity;
-        p.quantity = p.bulletCount;
-      } else if (roll === 2) {
-        // Empty magazine — must load bullets into it
-        p.kind = "magazine";
-        p.weaponType = wDef.ammoType;
-        p.bulletCount = 0;
-        p.capacity = wDef.magCapacity;
-        p.quantity = 0;
-      } else {
-        // Loose bullet stack
-        p.kind = "loose_bullets";
-        p.weaponType = wDef.ammoType;
-        p.quantity = 3 + (i * 11) % 25;
+      if (roll < weaponChance) {
+        const def = rollWeapon(GROUND_RARITY_WEIGHTS, rng);
+        pickups.push(makeWeaponPickup(def, x, z, 0.4 + rng() * 0.6));
+        if (def.category !== "explosive" || def.name === "rocketlauncher") {
+          pickups.push(makeMagazinePickup(def, x + 0.6, z + 0.3, Math.ceil(def.magCapacity * (0.5 + rng() * 0.5))));
+        }
+      } else if (roll < weaponChance + 0.22) {
+        // Ammo: a loose stack or a spare mag for a random gun
+        const def = lootGuns[Math.floor(rng() * lootGuns.length)];
+        if (rng() < 0.5) {
+          const p = basePickup(x, z);
+          p.kind = "loose_bullets";
+          p.weaponType = def.ammoType;
+          p.quantity = Math.max(3, Math.round(def.magCapacity * (0.6 + rng())));
+          pickups.push(p);
+        } else {
+          pickups.push(makeMagazinePickup(def, x, z, Math.ceil(def.magCapacity * (0.3 + rng() * 0.7))));
+        }
+      } else if (roll < weaponChance + 0.34) {
+        const p = basePickup(x, z);
+        p.kind = "healthkit";
+        p.quantity = rng() < 0.25 ? 75 : 25;
+        pickups.push(p);
+      } else if (roll < weaponChance + 0.44) {
+        const p = basePickup(x, z);
+        p.kind = "armor";
+        p.quantity = rng() < 0.3 ? 50 : 25;
+        pickups.push(p);
+      } else if (roll < weaponChance + 0.52) {
+        const name = ATTACHMENT_NAMES[Math.floor(rng() * ATTACHMENT_NAMES.length)];
+        pickups.push(makeAttachmentPickup(name, x, z));
+      } else if (roll < weaponChance + 0.56) {
+        const kinds = ["powerup_sprint", "powerup_firerate", "powerup_jump"];
+        const p = basePickup(x, z, 0.4);
+        p.kind = kinds[Math.floor(rng() * kinds.length)];
+        p.quantity = 30;
+        pickups.push(p);
       }
-
-      pickups.push(p);
-    }
-
-    // Chests — fixed building-interior positions with full weapon + mags
-    const CHEST_SPOTS: Array<{ x: number; z: number }> = [
-      { x:  0,   z:  0   }, // center lodge
-      { x:  20,  z:  60  }, // north house A
-      { x: -35,  z:  55  }, // north factory
-      { x:  25,  z: -55  }, // south barn
-      { x: -35,  z: -50  }, // south warehouse
-      { x:  70,  z:  15  }, // east house
-      { x:  60,  z:  35  }, // east tower
-      { x: -75,  z: -25  }, // west compound
-    ];
-
-    for (let i = 0; i < CHEST_SPOTS.length; i++) {
-      const spot = CHEST_SPOTS[i];
-      const groundY = getTerrainHeight(spot.x, spot.z);
-      // Drop weapon + full mag + loose bullets as a chest bundle
-      const wDef = WEAPONS[(i * 5 + 2) % WEAPONS.length];
-
-      const chestWeapon = new PickupSchema();
-      chestWeapon.id = uuidv4();
-      chestWeapon.x = spot.x + 0.5; chestWeapon.y = groundY + 0.35; chestWeapon.z = spot.z;
-      chestWeapon.kind = "weapon"; chestWeapon.weaponType = wDef.ammoType;
-      chestWeapon.quantity = 1;
-      chestWeapon.bulletCount = wDef.magCapacity; // full mag
-      chestWeapon.capacity = wDef.magCapacity;
-      chestWeapon.collected = false;
-      pickups.push(chestWeapon);
-
-      // Extra full spare mag
-      const spareMag = new PickupSchema();
-      spareMag.id = uuidv4();
-      spareMag.x = spot.x - 0.5; spareMag.y = groundY + 0.35; spareMag.z = spot.z + 0.3;
-      spareMag.kind = "magazine"; spareMag.weaponType = wDef.ammoType;
-      spareMag.bulletCount = wDef.magCapacity;
-      spareMag.capacity = wDef.magCapacity;
-      spareMag.quantity = wDef.magCapacity;
-      spareMag.collected = false;
-      pickups.push(spareMag);
-
-      // Loose bullet stack
-      const loose = new PickupSchema();
-      loose.id = uuidv4();
-      loose.x = spot.x; loose.y = groundY + 0.3; loose.z = spot.z - 0.5;
-      loose.kind = "loose_bullets"; loose.weaponType = wDef.ammoType;
-      loose.quantity = wDef.magCapacity;
-      loose.collected = false;
-      pickups.push(loose);
-
-      // Health kit in every chest
-      const hk = new PickupSchema();
-      hk.id = uuidv4(); hk.kind = "healthkit"; hk.quantity = 50;
-      hk.x = spot.x + 1; hk.y = groundY + 0.3; hk.z = spot.z + 0.5; hk.collected = false;
-      pickups.push(hk);
-
-      // Armor in alternate chests
-      if (i % 2 === 0) {
-        const arm = new PickupSchema();
-        arm.id = uuidv4(); arm.kind = "armor"; arm.quantity = 50;
-        arm.x = spot.x - 1; arm.y = groundY + 0.3; arm.z = spot.z - 0.5; arm.collected = false;
-        pickups.push(arm);
-      }
-    }
-
-    // Scatter additional health kits and armor across the open map
-    for (let i = 0; i < 30; i++) {
-      const r2 = Math.sqrt((i + 1) / 30) * halfW;
-      const hx = r2 * Math.cos(i * 1.618);
-      const hz = r2 * Math.sin(i * 1.618);
-      const gy = getTerrainHeight(hx, hz);
-      if (gy < -0.5) continue;
-
-      const item = new PickupSchema();
-      item.id = uuidv4();
-      item.x = hx; item.y = gy + 0.3; item.z = hz;
-      item.kind = i % 3 === 0 ? "armor" : "healthkit";
-      item.quantity = 25;
-      item.collected = false;
-      pickups.push(item);
-    }
-
-    // Scatter 10 powerups across the map
-    const POWERUP_KINDS = ["powerup_sprint", "powerup_firerate", "powerup_jump"];
-    for (let i = 0; i < 10; i++) {
-      const r3 = Math.sqrt((i + 1) / 10) * halfW * 0.8;
-      const px = r3 * Math.cos(i * 2.618);
-      const pz = r3 * Math.sin(i * 2.618);
-      const gy2 = getTerrainHeight(px, pz);
-      if (gy2 < -0.5) continue;
-      const p = new PickupSchema();
-      p.id = uuidv4();
-      p.x = px; p.y = gy2 + 0.4; p.z = pz;
-      p.kind = POWERUP_KINDS[i % POWERUP_KINDS.length];
-      p.quantity = 30; // seconds, informational
-      p.collected = false;
-      pickups.push(p);
+      // else: empty spot — not every room has something in it
     }
 
     return pickups;
   }
 
-  /** Spawn a fresh wave of loose ammo scattered across the map. Called every 3 minutes. */
-  spawnAmmoWave(): PickupSchema[] {
+  /** High-tier crate dropped inside the next zone during the match. */
+  spawnSupplyDrop(x: number, z: number, rng: Rng = Math.random): PickupSchema[] {
+    const def = rollWeapon(SUPPLY_DROP_RARITY_WEIGHTS, rng);
+    const items: PickupSchema[] = [makeWeaponPickup(def, x, z, 1)];
+    items.push(makeMagazinePickup(def, x + 0.7, z, def.magCapacity));
+    items.push(makeMagazinePickup(def, x + 0.7, z + 0.5, def.magCapacity));
+    const armor = basePickup(x - 0.7, z);
+    armor.kind = "armor"; armor.quantity = 100;
+    items.push(armor);
+    const hk = basePickup(x - 0.7, z + 0.6);
+    hk.kind = "healthkit"; hk.quantity = 75;
+    items.push(hk);
+    const name = ATTACHMENT_NAMES[Math.floor(rng() * ATTACHMENT_NAMES.length)];
+    items.push(makeAttachmentPickup(name, x, z - 0.7));
+    return items;
+  }
+
+  /** Spawn a fresh wave of loose ammo scattered across the map. */
+  spawnAmmoWave(rng: Rng = Math.random): PickupSchema[] {
     const pickups: PickupSchema[] = [];
-    const GOLDEN = 2.399963;
-    const COUNT  = 60; // 60 ammo piles per wave
-
-    for (let i = 0; i < COUNT; i++) {
-      const r = Math.sqrt((i + 1) / COUNT) * (WORLD_SIZE / 2 - 15);
-      const x = r * Math.cos(i * GOLDEN);
-      const z = r * Math.sin(i * GOLDEN);
-      const groundY = getTerrainHeight(x, z);
-
-      const wDef = WEAPONS[i % WEAPONS.length];
-      const p = new PickupSchema();
-      p.id = uuidv4();
-      p.x = x; p.y = groundY + 0.3; p.z = z;
+    const guns = lootableWeapons();
+    const half = WORLD_SIZE / 2 - 15;
+    for (let i = 0; i < 40; i++) {
+      const x = (rng() * 2 - 1) * half;
+      const z = (rng() * 2 - 1) * half;
+      const def = guns[Math.floor(rng() * guns.length)];
+      const p = basePickup(x, z);
       p.kind = "loose_bullets";
-      p.weaponType = wDef.ammoType;
-      p.quantity = wDef.magCapacity;
-      p.collected = false;
+      p.weaponType = def.ammoType;
+      p.quantity = def.magCapacity;
       pickups.push(p);
     }
-
     return pickups;
   }
 }

@@ -25,6 +25,10 @@ export class Minimap {
 
   playerX = 0; playerZ = 0; playerYaw = 0;
   zoneX = 0;   zoneZ = 0;   zoneRadius = 200;
+  // Battle royale extras: where the zone is heading, the drop ship's line, crates
+  nextZoneX = 0; nextZoneZ = 0; nextZoneRadius = 0;
+  flightPath: { x1: number; z1: number; x2: number; z2: number } | null = null;
+  supplyDrops: Array<{ x: number; z: number }> = [];
   remotePlayers: Array<{ x: number; z: number; dead?: boolean; ally?: boolean }> = [];
 
   constructor(adt: AdvancedDynamicTexture) {
@@ -131,6 +135,7 @@ export class Minimap {
         c.strokeStyle = "rgba(80,180,255,0.65)"; c.lineWidth = 1.5; c.stroke();
       }
     }
+    this.drawBROverlays(c, toPixel, S / (VIEW_RADIUS * 2), 1);
 
     // Subtle grid
     c.strokeStyle = "rgba(255,255,255,0.05)"; c.lineWidth = 0.5;
@@ -223,6 +228,7 @@ export class Minimap {
       c.fillStyle = "rgba(80,160,255,0.06)"; c.fill();
       c.strokeStyle = "rgba(80,180,255,0.75)"; c.lineWidth = 2; c.stroke();
     }
+    this.drawBROverlays(c, wp, S / WORLD_SIZE, 2);
 
     // Remote players
     for (const rp of this.remotePlayers) {
@@ -258,5 +264,34 @@ export class Minimap {
     c.fillText("N", S / 2, 16);
 
     try { this.fmImage.source = this.fmCanvas.toDataURL("image/png"); } catch { /* */ }
+  }
+
+  /** Next-zone ring (white), drop ship line (dashed), supply crates (orange). */
+  private drawBROverlays(
+    c: CanvasRenderingContext2D,
+    toPx: (x: number, z: number) => [number, number],
+    pxPerMetre: number,
+    scale: number,
+  ) {
+    if (this.nextZoneRadius > 0 && this.zoneRadius > 0 && this.nextZoneRadius < this.zoneRadius - 0.5) {
+      const [nx, ny] = toPx(this.nextZoneX, this.nextZoneZ);
+      c.beginPath(); c.arc(nx, ny, this.nextZoneRadius * pxPerMetre, 0, Math.PI * 2);
+      c.strokeStyle = "rgba(255,255,255,0.85)"; c.lineWidth = 1.2 * scale; c.stroke();
+    }
+    if (this.flightPath) {
+      const [ax, ay] = toPx(this.flightPath.x1, this.flightPath.z1);
+      const [bx, by] = toPx(this.flightPath.x2, this.flightPath.z2);
+      c.save();
+      c.setLineDash([4 * scale, 3 * scale]);
+      c.strokeStyle = "rgba(255,230,120,0.9)"; c.lineWidth = 1.5 * scale;
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+      c.restore();
+    }
+    for (const d of this.supplyDrops) {
+      const [dx, dy] = toPx(d.x, d.z);
+      const r = 3.5 * scale;
+      c.fillStyle = "#ff9a1f"; c.strokeStyle = "rgba(0,0,0,0.7)"; c.lineWidth = 1;
+      c.fillRect(dx - r, dy - r, r * 2, r * 2); c.strokeRect(dx - r, dy - r, r * 2, r * 2);
+    }
   }
 }
