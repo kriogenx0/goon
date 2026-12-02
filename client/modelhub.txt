@@ -1,0 +1,36 @@
+# Models Goon uses from modelhub (https://github.com/kriogenx0/modelhub).
+# One path per line, relative to the modelhub root. `make models` copies each
+# into client/public/assets/modelhub/<same path> and drops anything not listed.
+# Game code refers to them by these paths, see client/src/scene/ModelHub.ts.
+
+# Guns: Quaternius Ultimate Guns Pack (realistic)
+weapons/quaternius/Pistol_1.glb
+weapons/quaternius/Pistol_2.glb
+weapons/quaternius/Pistol_3.glb
+weapons/quaternius/Pistol_4.glb
+weapons/quaternius/Revolver_1.glb
+weapons/quaternius/SubmachineGun_1.glb
+weapons/quaternius/SubmachineGun_2.glb
+weapons/quaternius/AssaultRifle_1.glb
+weapons/quaternius/AssaultRifle_2.glb
+weapons/quaternius/AssaultRifle_3.glb
+weapons/quaternius/Bullpup_1.glb
+weapons/quaternius/SniperRifle_1.glb
+weapons/quaternius/SniperRifle_2.glb
+weapons/quaternius/SniperRifle_3.glb
+weapons/quaternius/SniperRifle_4.glb
+weapons/quaternius/Shotgun_1.glb
+weapons/quaternius/Shotgun_2.glb
+weapons/quaternius/Shotgun_SawedOff.glb
+
+# Player character (rigged, Idle/Walk/Run/Jump)
+characters/survivor/Survivor.glb
+
+# Terrain dressing: photo-scanned Poly Haven rocks; modelhub has no scanned trees yet
+environment/polyhaven/boulder_01.glb
+environment/nature/Pine_1.glb
+environment/nature/Pine_2.glb
+environment/nature/Tree_1.glb
+environment/nature/Tree_2.glb
+environment/nature/DeadTree_1.glb
+environment/polyhaven/rock_moss_set_01.glb

@@ -1,16 +1,20 @@
-import { Scene, SceneLoader, TransformNode } from "@babylonjs/core";
-import "@babylonjs/loaders/glTF";
+import { Scene, TransformNode, AnimationGroup } from "@babylonjs/core";
+import { ModelHub } from "./ModelHub";
 
-const BASE      = "/assets/players/";
-const CHAR_FILE = "sophia.glb";
-const SCALE     = 1.0;
+/** Player character from modelhub: rigged survivor with Idle, Walk, Run and Jump clips. */
+const CHAR_PATH = "characters/survivor/Survivor.glb";
+const CHAR_HEIGHT = 1.78; // metres
+
+export type CharacterAnim = "Idle" | "Walk" | "Run" | "Jump";
+
+/** A placed character. `root` has its feet at y = 0 and faces +Z. */
+export interface CharacterHandle {
+  root: TransformNode;
+  play(anim: CharacterAnim): void;
+}
 
 export class CharacterLibrary {
   private static _inst: CharacterLibrary | null = null;
-
-  // Serialise all loads so Babylon never processes the same GLB concurrently.
-  // The browser caches the HTTP response so only the first fetch hits the network.
-  private _queue: Promise<TransformNode | null> = Promise.resolve(null);
   private _loadCount = 0;
 
   private constructor(private scene: Scene) {}
@@ -20,38 +24,40 @@ export class CharacterLibrary {
     return CharacterLibrary._inst;
   }
 
-  waitReady(): Promise<void> { return Promise.resolve(); }
+  /** Starts the download early; the model is parsed once and copied per player. */
+  waitReady(): Promise<void> { return ModelHub.get(this.scene).preload([CHAR_PATH]); }
   get count(): number { return 1; }
 
-  instantiate(scene: Scene, _charIndex: number, parent: TransformNode): Promise<TransformNode | null> {
-    // Chain each load onto the previous one so they run sequentially.
-    // The HTTP response is cached after the first fetch, so subsequent loads
-    // just parse from cache — fast enough (typically <50ms each).
+  async instantiate(scene: Scene, _charIndex: number, parent: TransformNode): Promise<CharacterHandle | null> {
     const uid = this._loadCount++;
-    this._queue = this._queue.then(() => this._doLoad(scene, uid, parent));
-    return this._queue;
-  }
-
-  private async _doLoad(scene: Scene, uid: number, parent: TransformNode): Promise<TransformNode | null> {
-    try {
-      const r = await SceneLoader.ImportMeshAsync("", BASE, CHAR_FILE, scene);
-
-      const root = new TransformNode(`charRoot_${uid}`, scene);
-      root.scaling.setAll(SCALE);
-      root.parent = parent;
-
-      // meshes[0] is the Babylon __root__ node — parent of the entire hierarchy.
-      // Parenting it moves bones + mesh together.
-      if (r.meshes[0]) r.meshes[0].parent = root;
-
-      // Ensure all meshes are visible
-      r.meshes.forEach(m => m.setEnabled(true));
-
-      return root;
-    } catch (e) {
-      console.error(`[CharacterLibrary] Load failed for player ${uid}:`, e);
+    const inst = await ModelHub.get(scene).instantiate(CHAR_PATH, {
+      parent,
+      fit: { size: CHAR_HEIGHT, axis: "y", anchor: "ground" },
+    });
+    if (!inst) {
+      console.error(`[CharacterLibrary] Load failed for player ${uid}`);
       return null;
     }
+    inst.root.name = `charRoot_${uid}`;
+
+    const anims = new Map<string, AnimationGroup>();
+    for (const g of inst.animationGroups) {
+      g.stop();
+      // Names come back suffixed by the instancing (e.g. "Idle_mh3").
+      const base = g.name.replace(/_mh\d+$/, "");
+      anims.set(base, g);
+    }
+    let current: AnimationGroup | null = null;
+    const play = (anim: CharacterAnim) => {
+      const g = anims.get(anim);
+      if (!g || g === current) return;
+      current?.stop();
+      current = g;
+      g.start(anim !== "Jump", 1.0);
+    };
+    play("Idle");
+
+    return { root: inst.root, play };
   }
 }
 

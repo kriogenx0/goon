@@ -3,8 +3,10 @@ import {
   Mesh, TransformNode,
   StandardMaterial, DynamicTexture,
 } from "@babylonjs/core";
-import { CharacterLibrary, hashString } from "../scene/CharacterLibrary";
+import { CharacterLibrary, CharacterHandle, hashString } from "../scene/CharacterLibrary";
 import { WEAPONS } from "goon-shared";
+import { ModelHub } from "../scene/ModelHub";
+import { WEAPON_MODELS, weaponModelRotation } from "../scene/WeaponModels";
 
 export class RemotePlayer {
   root: TransformNode;
@@ -12,7 +14,7 @@ export class RemotePlayer {
   private head: Mesh;
   private leftArm: Mesh;
   private rightArm: Mesh;
-  private gltfRoot: TransformNode | null = null;
+  private character: CharacterHandle | null = null;
   private prevX = 0;
   private prevZ = 0;
   private weaponRoot: TransformNode | null = null; // holds the carried weapon mesh
@@ -92,10 +94,10 @@ export class RemotePlayer {
     if (lib.count === 0) return;
 
     const charIndex = hashString(sessionId) % lib.count;
-    const root = await lib.instantiate(scene, charIndex, this.root);
-    if (!root) throw new Error("instantiate returned null"); // triggers catch → re-enable fallback
+    const character = await lib.instantiate(scene, charIndex, this.root);
+    if (!character) throw new Error("instantiate returned null"); // triggers catch → re-enable fallback
 
-    this.gltfRoot = root;
+    this.character = character;
   }
 
   receiveState(x: number, y: number, z: number, rotY: number, now: number) {
@@ -144,6 +146,10 @@ export class RemotePlayer {
     this.root.rotation.y = older.rotY + dyaw * Math.min(1, t);
 
     // Drive character animation based on how fast the player is moving
+    if (this.character && dt > 0) {
+      const speed = Math.hypot(this.root.position.x - this.prevX, this.root.position.z - this.prevZ) / dt;
+      this.character.play(speed > 4 ? "Run" : speed > 0.6 ? "Walk" : "Idle");
+    }
     this.prevX = this.root.position.x;
     this.prevZ = this.root.position.z;
   }
@@ -176,6 +182,20 @@ export class RemotePlayer {
     body.material = mat;
     body.parent = wr;
     this.weaponRoot = wr;
+
+    // Swap the box for the real gun once its modelhub model is loaded.
+    const model = WEAPON_MODELS[def.name];
+    if (model) {
+      ModelHub.get(scene).instantiate(model.path, {
+        rotation: weaponModelRotation(model.path),
+        fit: { size: model.length, axis: "z", anchor: "center" },
+      }).then(inst => {
+        if (!inst) return;
+        if (this.weaponRoot !== wr || wr.isDisposed()) { inst.dispose(); return; }
+        body.setEnabled(false);
+        inst.root.parent = wr;
+      });
+    }
   }
 
   private weaponColour(category: string): Color3 {

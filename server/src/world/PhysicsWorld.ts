@@ -1,7 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
   GRAVITY, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED, RUN_SPEED, JUMP_FORCE,
-  CROUCH_HEIGHT, LAG_COMP_TICKS,
+  LAG_COMP_TICKS, getTerrainHeight, wishDirection, accelerateHorizontal, MAX_FALL_SPEED,
 } from "goon-shared";
 
 interface PhysicsBody {
@@ -9,6 +9,7 @@ interface PhysicsBody {
   collider: RAPIER.Collider;
   controller: RAPIER.KinematicCharacterController;
   verticalVelocity: number;
+  vel: { x: number; z: number };
   grounded: boolean;
   // Ring buffer for lag compensation
   posHistory: Array<{ x: number; y: number; z: number; tick: number }>;
@@ -28,7 +29,7 @@ export class PhysicsWorld {
   }
 
   addPlayerBody(sessionId: string, spawnX: number, spawnZ: number) {
-    const spawnY = PLAYER_HEIGHT / 2 + 0.1;
+    const spawnY = getTerrainHeight(spawnX, spawnZ) + PLAYER_HEIGHT / 2 + 0.1;
     const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased()
       .setTranslation(spawnX, spawnY, spawnZ);
     const rigidBody = this.world.createRigidBody(bodyDesc);
@@ -39,15 +40,18 @@ export class PhysicsWorld {
 
     const controller = this.world.createCharacterController(0.02);
     controller.setApplyImpulsesToDynamicBodies(false);
-    controller.enableAutostep(0.5, 0.2, true);
+    controller.enableAutostep(0.4, 0.2, true);
     controller.enableSnapToGround(0.3);
     controller.setSlideEnabled(true);
+    controller.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
+    controller.setMinSlopeSlideAngle((55 * Math.PI) / 180);
 
     this.bodies.set(sessionId, {
       rigidBody,
       collider,
       controller,
       verticalVelocity: 0,
+      vel: { x: 0, z: 0 },
       grounded: false,
       posHistory: [],
     });
@@ -73,34 +77,39 @@ export class PhysicsWorld {
 
     b.grounded = b.controller.computedGrounded();
     if (b.grounded) {
-      b.verticalVelocity = jump ? JUMP_FORCE : -0.1;
+      b.verticalVelocity = jump ? JUMP_FORCE : Math.min(b.verticalVelocity, 0);
     } else {
-      b.verticalVelocity += GRAVITY * dt;
+      b.verticalVelocity = Math.max(-MAX_FALL_SPEED, b.verticalVelocity + GRAVITY * dt);
     }
 
-    const sinY = Math.sin(yaw);
-    const cosY = Math.cos(yaw);
-    const speed = sprint ? RUN_SPEED : WALK_SPEED;
-    const worldDX = moveX * cosY + moveZ * sinY;
-    const worldDZ = -moveX * sinY + moveZ * cosY;
+    const speed = sprint && !crouch ? RUN_SPEED : WALK_SPEED * (crouch ? 0.5 : 1);
+    const wish = wishDirection(moveX, moveZ, yaw);
+    accelerateHorizontal(b.vel, wish.x, wish.z, speed, b.grounded, dt);
 
     const desiredMove = {
-      x: worldDX * speed * dt,
+      x: b.vel.x * dt,
       y: b.verticalVelocity * dt,
-      z: worldDZ * speed * dt,
+      z: b.vel.z * dt,
     };
 
     b.controller.computeColliderMovement(b.collider, desiredMove);
     const computed = b.controller.computedMovement();
+    // Lose velocity into walls/ceilings instead of storing it up.
+    if (dt > 0) {
+      b.vel.x = computed.x / dt;
+      b.vel.z = computed.z / dt;
+      if (b.verticalVelocity > 0 && computed.y < desiredMove.y - 1e-4) b.verticalVelocity = 0;
+    }
     const pos = b.rigidBody.translation();
-    b.rigidBody.setNextKinematicTranslation({
+    const next = {
       x: pos.x + computed.x,
       y: pos.y + computed.y,
       z: pos.z + computed.z,
-    });
-
-    const newPos = b.rigidBody.translation();
-    const result = { x: newPos.x, y: newPos.y, z: newPos.z };
+    };
+    b.rigidBody.setNextKinematicTranslation(next);
+    // The kinematic translation only lands on world.step(); report the target
+    // so callers see this tick's position rather than last tick's.
+    const result = { x: next.x, y: next.y, z: next.z };
 
     // Store in lag comp history
     b.posHistory.push({ ...result, tick });
@@ -126,8 +135,11 @@ export class PhysicsWorld {
   teleportPlayer(sessionId: string, x: number, y: number, z: number) {
     const b = this.bodies.get(sessionId);
     if (!b) return;
-    b.rigidBody.setTranslation({ x, y, z }, true);
+    const safeY = Math.max(y, getTerrainHeight(x, z) + PLAYER_HEIGHT / 2 + 0.1);
+    b.rigidBody.setTranslation({ x, y: safeY, z }, true);
     b.verticalVelocity = 0;
+    b.vel.x = 0;
+    b.vel.z = 0;
   }
 
   addStaticBox(x: number, y: number, z: number, w: number, h: number, d: number) {

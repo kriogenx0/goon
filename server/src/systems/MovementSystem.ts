@@ -1,5 +1,5 @@
 import { PhysicsWorld } from "../world/PhysicsWorld";
-import { PlayerSchema, getTerrainHeight, PLAYER_HEIGHT } from "goon-shared";
+import { PlayerSchema, TICK_RATE } from "goon-shared";
 import { InputSnapshot } from "goon-shared";
 
 export class MovementSystem {
@@ -21,19 +21,20 @@ export class MovementSystem {
         lastInput.jump,
         lastInput.crouch,
         lastInput.sprint,
-        lastInput.dt,
+        // The server integrates once per tick. Clients send their latest
+        // input at ~20 Hz with a per-frame dt (~16ms), so using lastInput.dt
+        // here moved server-side players at roughly a third of their speed.
+        1 / TICK_RATE,
         tick,
       );
       if (!result) continue;
 
+      // Terrain is a real heightfield collider now, so physics Y is correct.
       schema.x = result.x;
+      schema.y = result.y;
       schema.z = result.z;
       schema.rotY = lastInput.yaw;
       schema.pitchX = lastInput.pitch;
-
-      // Clamp Y to terrain surface so players/bots follow terrain height
-      const minY = getTerrainHeight(result.x, result.z) + PLAYER_HEIGHT / 2;
-      schema.y = Math.max(result.y, minY);
     }
   }
 }

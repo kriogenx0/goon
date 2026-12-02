@@ -77,3 +77,69 @@ export interface StairDef {
   steps: number; rise: number; run: number; rotY: number;
 }
 export const STAIRS: StairDef[] = [];
+
+// ── Street surface layout ─────────────────────────────────────────────────────
+// Roads and sidewalks are cut into segments between intersections so that
+// crossing streets don't overlap (overlapping coplanar surfaces z-fight, and
+// full-length sidewalks used to run straight across the perpendicular road).
+
+export interface FlatRect { x: number; z: number; w: number; d: number }
+
+export const SIDEWALK_WIDTH = 2.5;
+export const SIDEWALK_TOP = 0.17;
+
+function cutSegments(half: number, cuts: number[], cutHalf: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let start = -half;
+  for (const c of [...cuts].sort((a, b) => a - b)) {
+    const a = c - cutHalf, b = c + cutHalf;
+    if (a > start) out.push([start, a]);
+    start = Math.max(start, b);
+  }
+  if (start < half) out.push([start, half]);
+  return out;
+}
+
+function rectAlong(s: Street, a: number, b: number, across: number, width: number): FlatRect {
+  const mid = (a + b) / 2, len = b - a;
+  return s.axis === "z"
+    ? { x: across, z: mid, w: width, d: len }
+    : { x: mid, z: across, w: len, d: width };
+}
+
+function crossings(s: Street): number[] {
+  return STREETS.filter(o => o.axis !== s.axis).map(o => o.pos);
+}
+
+/**
+ * Road surfaces. N-S roads run the full length (they own the intersections);
+ * E-W roads stop at each intersection.
+ */
+export const ROAD_RECTS: FlatRect[] = STREETS.flatMap(s => {
+  const segs = s.axis === "z"
+    ? [[-s.length / 2, s.length / 2] as [number, number]]
+    : cutSegments(s.length / 2, crossings(s), s.width / 2);
+  return segs.map(([a, b]) => rectAlong(s, a, b, s.pos, s.width));
+});
+
+/**
+ * Raised sidewalks on both sides of every street, gapped where they cross
+ * the perpendicular road. N-S sidewalks own the corner squares.
+ */
+export const SIDEWALK_RECTS: FlatRect[] = STREETS.flatMap(s => {
+  const cutHalf = s.axis === "z" ? s.width / 2 : s.width / 2 + SIDEWALK_WIDTH;
+  const segs = cutSegments(s.length / 2, crossings(s), cutHalf);
+  const off = s.width / 2 + SIDEWALK_WIDTH / 2;
+  return [-1, 1].flatMap(side =>
+    segs.map(([a, b]) => rectAlong(s, a, b, s.pos + side * off, SIDEWALK_WIDTH)));
+});
+
+/** Dashed centre-line segments (3m dash, 3m gap), skipping intersections. */
+export const ROAD_DASH_RECTS: FlatRect[] = STREETS.flatMap(s => {
+  const cutHalf = s.width / 2 + SIDEWALK_WIDTH;
+  const out: FlatRect[] = [];
+  for (const [a, b] of cutSegments(s.length / 2, crossings(s), cutHalf)) {
+    for (let t = a + 1.5; t + 3 <= b - 1.5; t += 6) out.push(rectAlong(s, t, t + 3, s.pos, 0.18));
+  }
+  return out;
+});
