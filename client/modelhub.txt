@@ -23,14 +23,36 @@ weapons/quaternius/Shotgun_1.glb
 weapons/quaternius/Shotgun_2.glb
 weapons/quaternius/Shotgun_SawedOff.glb
 
+# Old-school guns, knife and grenade: photo-scanned Poly Haven (CC0)
+weapons/polyhaven/bolt_action_rifle.glb
+weapons/polyhaven/service_pistol.glb
+weapons/polyhaven/machete.glb
+weapons/polyhaven/stick_grenade.glb
+
 # Player character (rigged, Idle/Walk/Run/Jump)
 characters/survivor/Survivor.glb
 
-# Terrain dressing: photo-scanned Poly Haven rocks; modelhub has no scanned trees yet
+# Terrain dressing: photo-scanned Poly Haven rocks and realistic EZ-Tree trees
 environment/polyhaven/boulder_01.glb
-environment/nature/Pine_1.glb
-environment/nature/Pine_2.glb
-environment/nature/Tree_1.glb
-environment/nature/Tree_2.glb
-environment/nature/DeadTree_1.glb
 environment/polyhaven/rock_moss_set_01.glb
+environment/polyhaven/rock_moss_set_02.glb
+environment/trees/pine_medium.glb
+environment/trees/pine_large.glb
+environment/trees/oak_medium.glb
+environment/trees/ash_large.glb
+
+# Loot and indoor props: Poly Haven (CC0)
+environment/polyhaven/ammo_box.glb
+environment/polyhaven/medical_box.glb
+environment/polyhaven/wooden_military_crate.glb
+environment/polyhaven/old_military_crate.glb
+
+# Street cover: abandoned cars (original) and Poly Haven props (CC0)
+vehicles/abandoned/sedan-abandoned-grey.glb
+vehicles/abandoned/suv-abandoned-black.glb
+vehicles/abandoned/sedan-wrecked.glb
+vehicles/abandoned/suv-burned.glb
+environment/polyhaven/barrel_01.glb
+environment/polyhaven/wooden_crate_02.glb
+environment/polyhaven/utility_box_02.glb
+environment/polyhaven/metal_trash_can.glb

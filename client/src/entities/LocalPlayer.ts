@@ -5,7 +5,7 @@ import { InputSnapshot } from "goon-shared";
 import {
   GRAVITY, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED, RUN_SPEED, JUMP_FORCE,
   CROUCH_HEIGHT, EYE_HEIGHT_RATIO, SPAWN_POINTS, getTerrainHeight, WORLD_SIZE,
-  buildTerrainHeightfield, TREE_POSITIONS, TREE_TRUNK_RADIUS, SIDEWALK_RECTS, SIDEWALK_TOP,
+  buildTerrainHeightfield, TREE_POSITIONS, TREE_TRUNK_RADIUS, COVER_PROPS, SIDEWALK_RECTS, SIDEWALK_TOP,
   wishDirection, accelerateHorizontal, MAX_FALL_SPEED, COYOTE_TIME, JUMP_BUFFER,
 } from "goon-shared";
 
@@ -77,6 +77,9 @@ export class LocalPlayer {
     for (const r of SIDEWALK_RECTS) fixedBox(r.x, SIDEWALK_TOP / 2, r.z, r.w, SIDEWALK_TOP, r.d);
     for (const tp of TREE_POSITIONS) {
       fixedBox(tp.x, getTerrainHeight(tp.x, tp.z) + 2, tp.z, TREE_TRUNK_RADIUS * 2, 4, TREE_TRUNK_RADIUS * 2);
+    }
+    for (const c of COVER_PROPS) {
+      fixedBox(c.x, getTerrainHeight(c.x, c.z) + c.base + c.h / 2, c.z, c.w, c.h, c.d);
     }
 
     // Building colliders — match visuals exactly: door on E always, 2nd door on N or S every 3rd building

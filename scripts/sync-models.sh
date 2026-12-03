@@ -19,7 +19,7 @@ DEST="$ROOT/client/public/assets/modelhub"
 MODELHUB_URL="${MODELHUB_URL:-https://github.com/kriogenx0/modelhub.git}"
 
 TMP=""
-cleanup() { [ -n "$TMP" ] && rm -rf "$TMP"; }
+cleanup() { if [ -n "$TMP" ]; then rm -rf "$TMP"; fi; }
 trap cleanup EXIT
 
 if [ -n "${MODELHUB_DIR:-}" ]; then

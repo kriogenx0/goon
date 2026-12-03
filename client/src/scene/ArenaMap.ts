@@ -13,7 +13,7 @@ import {
 import {
   WORLD_SIZE, WALL_THICKNESS, BUILDINGS, getTerrainHeight,
   LAMP_POSITIONS, ROAD_RECTS, SIDEWALK_RECTS, ROAD_DASH_RECTS, SIDEWALK_TOP,
-  TREE_POSITIONS,
+  TREE_POSITIONS, COVER_PROPS, COVER_SIZES, CoverKind,
 } from "goon-shared";
 
 export class ArenaMap {
@@ -115,6 +115,8 @@ export class ArenaMap {
     await Promise.all([
       this.scatterTerrainRocks(this.scene, onShadowCaster),
       this.buildTrees(this.scene, onShadowCaster),
+      this.buildCover(this.scene, onShadowCaster),
+      this.dressInteriors(this.scene),
     ]);
   }
 
@@ -584,11 +586,66 @@ export class ArenaMap {
     table.material = this.woodMat;
     this.shadowCasters.push(table);
 
-    const crate = MeshBuilder.CreateBox(`furn_crt_${x}_${z}`,
-      { width: 0.55, height: 0.55, depth: 0.55 }, scene);
-    crate.position.set(x - w * 0.20, base + 0.28, z + d * 0.20);
-    crate.material = this.woodMat;
-    this.shadowCasters.push(crate);
+    // Military crate (Poly Haven model, placed in init())
+    this.crateSpots.push({ x: x - w * 0.20, y: base, z: z + d * 0.20, rot: (Math.abs(x * 3 + z) % 4) * Math.PI / 2 });
+  }
+
+  private crateSpots: Array<{ x: number; y: number; z: number; rot: number }> = [];
+
+  /** Photo-scanned military crates inside the houses. */
+  private async dressInteriors(scene: Scene) {
+    const FILES = ["environment/polyhaven/wooden_military_crate.glb", "environment/polyhaven/old_military_crate.glb"];
+    const hub = ModelHub.get(scene);
+    await hub.preload(FILES);
+    await Promise.all(this.crateSpots.map(async (c, i) => {
+      const file = FILES[i % FILES.length];
+      const inst = await hub.instantiate(file, {
+        fit: { size: file.includes("wooden") ? 1.0 : 0.8, axis: "max", anchor: "ground" },
+        onMesh: (m) => { m.receiveShadows = true; m.isPickable = false; },
+      });
+      if (!inst) return;
+      inst.root.position.set(c.x, c.y, c.z);
+      inst.root.rotation.y = c.rot;
+      inst.root.freezeWorldMatrix();
+    }));
+  }
+
+  /** Abandoned cars and street clutter, where shared COVER_PROPS put their colliders. */
+  private async buildCover(scene: Scene, onShadowCaster?: (m: AbstractMesh) => void) {
+    const CARS = [
+      "vehicles/abandoned/sedan-abandoned-grey.glb",
+      "vehicles/abandoned/suv-abandoned-black.glb",
+      "vehicles/abandoned/sedan-wrecked.glb",
+      "vehicles/abandoned/suv-burned.glb",
+    ];
+    // Model file, extra yaw to put its long side along +Z, and how to fit it.
+    const MODEL: Record<Exclude<CoverKind, "car">, { file: string; yaw: number }> = {
+      barrel:   { file: "environment/polyhaven/barrel_01.glb",       yaw: 0 },
+      crate:    { file: "environment/polyhaven/wooden_crate_02.glb", yaw: 0 },
+      utility:  { file: "environment/polyhaven/utility_box_02.glb",  yaw: Math.PI / 2 },
+      trashcan: { file: "environment/polyhaven/metal_trash_can.glb", yaw: 0 },
+    };
+    const hub = ModelHub.get(scene);
+    await Promise.all(COVER_PROPS.map(async (c, i) => {
+      const size = COVER_SIZES[c.kind];
+      const isCar = c.kind === "car";
+      const file = isCar ? CARS[c.variant % CARS.length] : MODEL[c.kind as Exclude<CoverKind, "car">].file;
+      const inst = await hub.instantiate(file, {
+        rotation: isCar ? undefined : new Vector3(0, MODEL[c.kind as Exclude<CoverKind, "car">].yaw + c.variant * 0.6, 0),
+        // Cars are fitted to their length, everything else to its height.
+        fit: isCar ? { size: size.len, axis: "z", anchor: "ground" } : { size: size.h, axis: "y", anchor: "ground" },
+        onMesh: (m) => {
+          m.receiveShadows = true;
+          onShadowCaster?.(m);
+          this.shadowCasters.push(m as Mesh);
+        },
+      });
+      if (!inst) return;
+      inst.root.name = `cover_${c.kind}_${i}`;
+      inst.root.position.set(c.x, getTerrainHeight(c.x, c.z) + c.base, c.z);
+      inst.root.rotation.y = c.rot;
+      inst.root.freezeWorldMatrix();
+    }));
   }
 
   private async scatterTerrainRocks(scene: Scene, onShadowCaster?: (m: AbstractMesh) => void) {
@@ -596,6 +653,7 @@ export class ArenaMap {
     const ROCK_FILES = [
       "environment/polyhaven/boulder_01.glb",
       "environment/polyhaven/rock_moss_set_01.glb",
+      "environment/polyhaven/rock_moss_set_02.glb",
     ];
     const hub = ModelHub.get(scene);
     const loaded = await Promise.all(ROCK_FILES.map(f => hub.load(f)));
@@ -657,13 +715,12 @@ export class ArenaMap {
   }
 
   private async buildTrees(scene: Scene, onShadowCaster?: (m: AbstractMesh) => void) {
-    // modelhub trees, fitted to a height in metres.
+    // Realistic EZ-Tree trees from modelhub, fitted to a height in metres.
     const TREE_FILES = [
-      "environment/nature/Pine_1.glb",
-      "environment/nature/Tree_1.glb",
-      "environment/nature/Pine_2.glb",
-      "environment/nature/Tree_2.glb",
-      "environment/nature/DeadTree_1.glb",
+      "environment/trees/pine_medium.glb",
+      "environment/trees/oak_medium.glb",
+      "environment/trees/pine_large.glb",
+      "environment/trees/ash_large.glb",
     ];
     const hub = ModelHub.get(scene);
     await hub.preload(TREE_FILES);
@@ -673,7 +730,7 @@ export class ArenaMap {
     await Promise.all(TREE_POSITIONS.map(async (tp, i) => {
       const seed = Math.abs(Math.round(tp.x * 3 + tp.z * 5) + i * 31);
       const file = TREE_FILES[seed % TREE_FILES.length];
-      const height = 6 + (seed % 4); // 6–9 m
+      const height = 8 + (seed % 5); // 8–12 m
       const inst = await hub.instantiate(file, {
         fit: { size: height, axis: "y", anchor: "base" },
         onMesh: (m) => { m.receiveShadows = true; onShadowCaster?.(m); },

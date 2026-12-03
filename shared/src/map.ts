@@ -143,3 +143,78 @@ export const ROAD_DASH_RECTS: FlatRect[] = STREETS.flatMap(s => {
   }
   return out;
 });
+
+// ── Street cover ──────────────────────────────────────────────────────────────
+// Abandoned cars and street clutter between intersections. Shared so the
+// client draws each prop where the server and client put its collider.
+
+export type CoverKind = "car" | "barrel" | "crate" | "utility" | "trashcan";
+
+export interface CoverProp {
+  kind: CoverKind;
+  /** Picks a model variant (e.g. which car). */
+  variant: number;
+  x: number;
+  z: number;
+  /** Ground offset: 0 on the road, SIDEWALK_TOP on a sidewalk. */
+  base: number;
+  /** Yaw in radians (always a multiple of 90°, so the collider stays axis-aligned). */
+  rot: number;
+  /** Collider size in metres: w along X, d along Z (already rotated), h tall. */
+  w: number;
+  d: number;
+  h: number;
+}
+
+/** Real-world sizes (length × height × width) of each kind, nose/front along +Z. */
+export const COVER_SIZES: Record<CoverKind, { len: number; h: number; wid: number }> = {
+  car:      { len: 4.7, h: 1.5, wid: 1.9 },
+  barrel:   { len: 0.6, h: 0.9, wid: 0.6 },
+  crate:    { len: 1.0, h: 0.8, wid: 1.0 },
+  utility:  { len: 1.0, h: 1.4, wid: 0.5 },
+  trashcan: { len: 0.55, h: 0.75, wid: 0.55 },
+};
+
+export const COVER_PROPS: CoverProp[] = (() => {
+  const out: CoverProp[] = [];
+  const hash = (n: number) => {
+    let h = (n * 2654435761) >>> 0;
+    h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13;
+    return (h >>> 0) / 4294967296;
+  };
+  const add = (s: Street, along: number, across: number, base: number, kind: CoverKind, variant: number, flip: boolean) => {
+    const size = COVER_SIZES[kind];
+    // Long side along the street
+    const x = s.axis === "z" ? across : along;
+    const z = s.axis === "z" ? along : across;
+    const rot = (s.axis === "z" ? 0 : Math.PI / 2) + (flip ? Math.PI : 0);
+    const w = s.axis === "z" ? size.wid : size.len;
+    const d = s.axis === "z" ? size.len : size.wid;
+    out.push({ kind, variant, x, z, base, rot, w, d, h: size.h });
+  };
+
+  let n = 0;
+  for (const s of STREETS) {
+    for (const seg of [-60, -20, 20, 60]) {
+      const r = hash(++n), side = hash(n + 1000) < 0.5 ? -1 : 1, shift = (hash(n + 2000) - 0.5) * 16;
+      const lane = s.pos + side * 2.6;
+      const curb = s.pos + side * (s.width / 2 + 0.6);
+      if (r < 0.4) {
+        // A car left in the lane, sometimes with a barrel beside it
+        add(s, seg + shift, lane, 0, "car", Math.floor(hash(n + 3000) * 1000), hash(n + 4000) < 0.5);
+        if (hash(n + 5000) < 0.4) add(s, seg + shift + 3.4, lane - side * 0.2, 0, "barrel", 0, false);
+      } else if (r < 0.6) {
+        // Roadblock: crate between two barrels
+        add(s, seg + shift, lane, 0, "crate", 0, false);
+        add(s, seg + shift - 1.0, lane + 0.1, 0, "barrel", 0, false);
+        add(s, seg + shift + 1.0, lane - 0.1, 0, "barrel", 1, false);
+      } else if (r < 0.8) {
+        add(s, seg + shift, curb, SIDEWALK_TOP, "utility", 0, side < 0);
+      } else {
+        add(s, seg + shift, curb, SIDEWALK_TOP, "trashcan", 0, false);
+        add(s, seg + shift + 0.7, curb, SIDEWALK_TOP, "trashcan", 1, false);
+      }
+    }
+  }
+  return out;
+})();

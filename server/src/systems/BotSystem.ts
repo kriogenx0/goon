@@ -1,6 +1,6 @@
 import {
   PlayerSchema, MagazineSchema, WEAPONS, SPAWN_POINTS, grantWeapon, WALK_SPEED, RUN_SPEED,
-  hasWeapon, BUILDINGS,
+  hasWeapon, BUILDINGS, COVER_PROPS,
 } from "goon-shared";
 import type { InputSnapshot, PickupSchema } from "goon-shared";
 
@@ -295,9 +295,12 @@ function spawn_centre_z(id: string): number {
   return SPAWN_POINTS[(n * 3 + 7) % SPAWN_POINTS.length].z;
 }
 
-type Box = typeof BUILDINGS[number];
+type Box = { x: number; z: number; w: number; d: number };
 
-function buildingAt(x: number, z: number): Box | null {
+/** Houses plus the street cover bots should walk around (cars, roadblocks). */
+const OBSTACLES: Box[] = [...BUILDINGS, ...COVER_PROPS];
+
+function buildingAt(x: number, z: number): typeof BUILDINGS[number] | null {
   for (const b of BUILDINGS) {
     if (Math.abs(x - b.x) < b.w / 2 && Math.abs(z - b.z) < b.d / 2) return b;
   }
@@ -345,8 +348,8 @@ function navWaypoint(fx: number, fz: number, tx: number, tz: number): { x: numbe
   }
   if (from) return { x: tx, z: tz };
 
-  // Walk around the first house in the way
-  for (const b of BUILDINGS) {
+  // Walk around the first house or piece of cover in the way
+  for (const b of OBSTACLES) {
     if (!segmentHitsBox(fx, fz, tx, tz, b, 0.6)) continue;
     let best: { x: number; z: number } | null = null;
     let bestCost = Infinity;

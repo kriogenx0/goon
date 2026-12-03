@@ -54,12 +54,16 @@ export class Pickup {
       this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.06, height: 0.14, depth: 0.03 }, scene);
       mat.emissiveColor = new Color3(0.6, 0.6, 0.1);
       mat.diffuseColor  = new Color3(0.5, 0.5, 0.1);
+    } else if (schema.kind === "loose_bullets") {
+      this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.06, height: 0.14, depth: 0.03 }, scene);
+      mat.emissiveColor = new Color3(0.6, 0.6, 0.1);
+      mat.diffuseColor  = new Color3(0.5, 0.5, 0.1);
+      this.tryLoadHubProp(scene, "environment/polyhaven/ammo_box.glb", 0.32);
     } else if (schema.kind === "healthkit") {
       this.mesh = MeshBuilder.CreateCylinder(`pickup_mesh_${schema.id}`, { height: 0.20, diameter: 0.14, tessellation: 12 }, scene);
       mat.emissiveColor = new Color3(0.8, 0.1, 0.1);
       mat.diffuseColor  = new Color3(0.7, 0.1, 0.1);
-      // Try loading the can GLB model
-      this.tryLoadPropModel(scene, "healthkit_can", 0.002);
+      this.tryLoadHubProp(scene, "environment/polyhaven/medical_box.glb", 0.45);
     } else if (schema.kind === "attachment") {
       this.mesh = MeshBuilder.CreateBox(`pickup_mesh_${schema.id}`, { width: 0.16, height: 0.08, depth: 0.16 }, scene);
       mat.emissiveColor = new Color3(0.2, 0.7, 0.9);
@@ -161,19 +165,13 @@ export class Pickup {
     });
   }
 
-  private async tryLoadPropModel(scene: Scene, propName: string, scale = 0.01) {
-    const { SceneLoader } = await import("@babylonjs/core/Loading/sceneLoader");
-    await import("@babylonjs/loaders/glTF");
-    try {
-      const r = await SceneLoader.ImportMeshAsync("", "/assets/map/props/", `${propName}.glb`, scene);
-      this.mesh.setEnabled(false);
-      r.meshes.forEach((m, i) => {
-        if (i === 0) return;
-        const clone = m.clone(`prop_${propName}_${i}`, this.root);
-        if (clone) { clone.setEnabled(true); clone.scaling.setAll(scale); }
-      });
-      r.meshes.forEach(m => m.setEnabled(false));
-    } catch { /* keep placeholder mesh */ }
+  /** Swap the placeholder for a modelhub prop, fitted to `size` metres. */
+  private async tryLoadHubProp(scene: Scene, path: string, size: number) {
+    const inst = await ModelHub.get(scene).instantiate(path, { fit: { size, axis: "max", anchor: "center" } });
+    if (!inst) return;
+    if (this.root.isDisposed()) { inst.dispose(); return; }
+    this.mesh.setEnabled(false);
+    inst.root.parent = this.root;
   }
 
   update(time: number) {

@@ -1,6 +1,6 @@
 import { PhysicsWorld } from "./PhysicsWorld";
 import {
-  WALL_THICKNESS, WORLD_SIZE, BUILDINGS, getTerrainHeight, TREE_POSITIONS, TREE_TRUNK_RADIUS,
+  WALL_THICKNESS, WORLD_SIZE, BUILDINGS, getTerrainHeight, TREE_POSITIONS, TREE_TRUNK_RADIUS, COVER_PROPS,
   SIDEWALK_RECTS, SIDEWALK_TOP, buildTerrainHeightfield,
 } from "goon-shared";
 
@@ -84,5 +84,11 @@ export function buildArenaColliders(physics: PhysicsWorld) {
   for (const tp of TREE_POSITIONS) {
     const groundY = getTerrainHeight(tp.x, tp.z);
     physics.addStaticBox(tp.x, groundY + 2, tp.z, TREE_TRUNK_RADIUS * 2, 4, TREE_TRUNK_RADIUS * 2);
+  }
+
+  // Street cover: abandoned cars, barrels, crates, utility boxes, trash cans
+  for (const c of COVER_PROPS) {
+    const groundY = getTerrainHeight(c.x, c.z) + c.base;
+    physics.addStaticBox(c.x, groundY + c.h / 2, c.z, c.w, c.h, c.d);
   }
 }
