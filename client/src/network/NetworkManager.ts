@@ -39,8 +39,7 @@ export class NetworkManager {
     private hud: HUD,
     private lighting?: Lighting,
   ) {
-    const host = window.location.hostname;
-    this.client = new Client(`ws://${host}:2567`);
+    this.client = new Client(gameServerUrl());
     this.reconciler = new Reconciler(localPlayer);
     this.zoneVisual = new ZoneVisual(scene);
     this.dropShip = new DropShip(scene);
@@ -446,4 +445,15 @@ export class NetworkManager {
     }
     this.hud.nearbyPickupLabel = nearest;
   }
+}
+
+/**
+ * Where the Colyseus server lives. In local dev the client runs on its own
+ * port (Vite on 3000) and the server on 2567. In production the server also
+ * serves the client, so connect to the same origin (wss:// behind HTTPS).
+ */
+function gameServerUrl(): string {
+  const { protocol, hostname, host, port } = window.location;
+  if (port && port !== "2567") return `ws://${hostname}:2567`;
+  return `${protocol === "https:" ? "wss" : "ws"}://${host}`;
 }

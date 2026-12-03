@@ -54,7 +54,7 @@ RUN npm ci --omit=dev --ignore-scripts
 # Compiled server
 COPY --from=server-build /app/server/build ./server/build
 
-# Compiled client (served by nginx separately, but also available here)
+# Compiled client (served by the game server from the same origin)
 COPY --from=client-build /app/client/dist ./client/dist
 
 # Shared source (ts-node-free; server build already compiled)

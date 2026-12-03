@@ -5,7 +5,7 @@
   "main": "build/index.js",
   "scripts": {
     "dev": "node -r ts-node/register src/index.ts",
-    "build": "tsc",
+    "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --target=node22 --keep-names --sourcemap --outfile=build/index.js --external:colyseus --external:@colyseus/* --external:@dimforge/* --external:express --external:uuid",
     "start": "node build/index.js"
   },
   "dependencies": {
