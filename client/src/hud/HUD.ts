@@ -55,6 +55,8 @@ export class HUD {
   private looseText!: TextBlock;
 
   private magInventoryPanel!: StackPanel;
+  private ammoPanel!: StackPanel;
+  private brPanel!: StackPanel;
   private magRows: Array<{ row: Rectangle; fill: Rectangle; label: TextBlock }> = [];
 
   private healthText!: TextBlock;
@@ -226,6 +228,7 @@ export class HUD {
     panel.paddingRight  = "20px";
     panel.paddingBottom = "20px";
     this.adt.addControl(panel);
+    this.ammoPanel = panel;
 
     this.weaponName = new TextBlock("weaponName", "");
     this.weaponName.color = "#999"; this.weaponName.fontSize = 12; this.weaponName.height = "17px";
@@ -255,6 +258,26 @@ export class HUD {
     this.loadBarFill.background = "#3af"; this.loadBarFill.color = "transparent";
     this.loadBarFill.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_LEFT;
     barBg.addControl(this.loadBarFill);
+  }
+
+  /**
+   * Touch layout: the thumb buttons own the bottom-right corner and the
+   * utility buttons the top-right, so move ammo above the weapon slots,
+   * drop the BR counter below the utility row, and hide the mag list.
+   */
+  setTouchLayout(on: boolean) {
+    const p = this.ammoPanel;
+    p.horizontalAlignment = on ? Control.HORIZONTAL_ALIGNMENT_CENTER : Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    p.paddingRight  = on ? "0px" : "20px";
+    p.paddingBottom = on ? "80px" : "20px";
+    const align = on ? Control.HORIZONTAL_ALIGNMENT_CENTER : Control.HORIZONTAL_ALIGNMENT_RIGHT;
+    this.weaponName.textHorizontalAlignment = align;
+    this.ammoText.textHorizontalAlignment = align;
+    this.looseText.textHorizontalAlignment = align;
+    this.ammoText.fontSize = on ? 24 : 32;
+    this.ammoText.height = on ? "30px" : "40px";
+    this.brPanel.paddingTop = on ? "64px" : "16px";
+    this.magInventoryPanel.isVisible = !on;
   }
 
   /** Magazine inventory: shows all carried mags with bullet fill bars. */
@@ -375,6 +398,7 @@ export class HUD {
     panel.width = "200px";
     panel.paddingRight = "16px"; panel.paddingTop = "16px";
     this.adt.addControl(panel);
+    this.brPanel = panel;
 
     this.aliveCountText = new TextBlock("alive", "");
     this.aliveCountText.color = "white"; this.aliveCountText.fontSize = 18;

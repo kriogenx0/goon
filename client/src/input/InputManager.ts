@@ -1,4 +1,10 @@
 import { InputSnapshot } from "goon-shared";
+import { inputMode } from "./InputMode";
+
+/** Held buttons on the touch HUD. */
+export type VirtualHold = "fire" | "ads" | "jump" | "crouch" | "sprint" | "use";
+/** One-shot buttons on the touch HUD. */
+export type VirtualPress = "reload" | "interact" | "nextWeapon" | "prevWeapon";
 
 export class InputManager {
   locked = false;
@@ -16,7 +22,14 @@ export class InputManager {
   private switchWeapon = -1;
   private switchWeaponDelta = 0;
 
+  // Touch HUD state (merged with keyboard/mouse in getSnapshot)
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
+  private virtualHeld = new Set<VirtualHold>();
+
   private readonly MOUSE_SENSITIVITY = 0.002;
+  /** Radians per screen pixel of finger drag. Higher than mouse: thumbs travel less. */
+  private readonly TOUCH_SENSITIVITY = 0.0055;
   private readonly MAX_PITCH = Math.PI / 2 - 0.01;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -37,15 +50,18 @@ export class InputManager {
       if (e.code === "KeyF") this.loadBulletHeld = false;
     });
     canvas.addEventListener("mousedown", (e) => {
+      // Taps produce compatibility mouse events — the touch HUD owns firing.
+      if (inputMode.isTouch) return;
       if (e.button === 0) this.firePressed = true;
       if (e.button === 2) this.altFirePressed = true;
     });
     canvas.addEventListener("mouseup", (e) => {
+      if (inputMode.isTouch) return;
       if (e.button === 0) this.firePressed = false;
       if (e.button === 2) this.altFirePressed = false;
     });
     canvas.addEventListener("mousemove", (e) => {
-      if (!this.locked) return;
+      if (!this.locked || inputMode.isTouch) return;
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
     });
@@ -62,7 +78,45 @@ export class InputManager {
       this.keysDown.clear();
       this.firePressed = false;
       this.altFirePressed = false;
+      this.clearVirtual();
     }
+  }
+
+  // ── Touch HUD hooks ─────────────────────────────────────────────────────────
+
+  /** Analog stick, each axis in [-1, 1]. +z = forward, +x = right. */
+  setVirtualMove(x: number, z: number) {
+    this.touchMoveX = x;
+    this.touchMoveZ = z;
+  }
+
+  setVirtualHeld(button: VirtualHold, down: boolean) {
+    if (down) this.virtualHeld.add(button);
+    else this.virtualHeld.delete(button);
+  }
+
+  isVirtualHeld(button: VirtualHold) { return this.virtualHeld.has(button); }
+
+  pressVirtual(button: VirtualPress) {
+    if (button === "reload") this.reloadPressed = true;
+    if (button === "interact") this.interactPressed = true;
+    if (button === "nextWeapon") this.switchWeaponDelta = 1;
+    if (button === "prevWeapon") this.switchWeaponDelta = -1;
+  }
+
+  selectWeaponSlot(slot: number) { this.switchWeapon = slot; }
+
+  /** Finger drag in CSS pixels, applied at touch sensitivity. */
+  addLookDelta(dx: number, dy: number) {
+    const k = this.TOUCH_SENSITIVITY / this.MOUSE_SENSITIVITY;
+    this.mouseDX += dx * k;
+    this.mouseDY += dy * k;
+  }
+
+  clearVirtual() {
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
+    this.virtualHeld.clear();
   }
 
   getSnapshot(seq: number, tick: number, dt = 1 / 60): InputSnapshot {
@@ -70,25 +124,30 @@ export class InputManager {
     // to avoid camera stutter when multiple steps run per frame.
     // Call consumeMouseDelta() once per frame before the accumulator loop.
 
+    const v = this.virtualHeld;
     const snap: InputSnapshot = {
       seq, tick, dt,
-      moveX: (this.keysDown.has("KeyD") || this.keysDown.has("ArrowRight") ? 1 : 0)
-           - (this.keysDown.has("KeyA") || this.keysDown.has("ArrowLeft")  ? 1 : 0),
-      moveZ: (this.keysDown.has("KeyW") || this.keysDown.has("ArrowUp")    ? 1 : 0)
-           - (this.keysDown.has("KeyS") || this.keysDown.has("ArrowDown")  ? 1 : 0),
+      moveX: clampAxis(
+               (this.keysDown.has("KeyD") || this.keysDown.has("ArrowRight") ? 1 : 0)
+             - (this.keysDown.has("KeyA") || this.keysDown.has("ArrowLeft")  ? 1 : 0)
+             + this.touchMoveX),
+      moveZ: clampAxis(
+               (this.keysDown.has("KeyW") || this.keysDown.has("ArrowUp")    ? 1 : 0)
+             - (this.keysDown.has("KeyS") || this.keysDown.has("ArrowDown")  ? 1 : 0)
+             + this.touchMoveZ),
       yaw: this.yaw,
       pitch: this.pitch,
-      jump:        this.keysDown.has("Space"),
+      jump:        this.keysDown.has("Space") || v.has("jump"),
       // Matches the on-screen controls: Shift = sprint, C = crouch.
       // Shift used to be ADS and Ctrl sprint, so pressing Shift to run aimed
       // instead, and Ctrl+W (sprint forward) closed the browser tab.
-      sprint:      this.keysDown.has("ShiftLeft") || this.keysDown.has("ShiftRight"),
-      crouch:      this.keysDown.has("KeyC"),
-      fire:        this.firePressed,
-      altFire:     this.altFirePressed,
+      sprint:      this.keysDown.has("ShiftLeft") || this.keysDown.has("ShiftRight") || v.has("sprint"),
+      crouch:      this.keysDown.has("KeyC") || v.has("crouch"),
+      fire:        this.firePressed || v.has("fire"),
+      altFire:     this.altFirePressed || v.has("ads"),
       reload:      this.reloadPressed,
-      loadBullet:  this.loadBulletHeld,
-      useItem:     this.loadBulletHeld,
+      loadBullet:  this.loadBulletHeld || v.has("use"),
+      useItem:     this.loadBulletHeld || v.has("use"),
       interact:    this.interactPressed,
       switchWeapon: this.switchWeapon,
       switchWeaponDelta: this.switchWeaponDelta,
@@ -114,3 +173,5 @@ export class InputManager {
   getYaw()   { return this.yaw; }
   getPitch() { return this.pitch; }
 }
+
+function clampAxis(v: number) { return Math.max(-1, Math.min(1, v)); }

@@ -1,5 +1,7 @@
 import { SceneManager } from "./scene/SceneManager";
 import { InputManager } from "./input/InputManager";
+import { inputMode } from "./input/InputMode";
+import { TouchControls } from "./hud/TouchControls";
 import { LocalPlayer } from "./entities/LocalPlayer";
 import { ArenaMap } from "./scene/ArenaMap";
 import { ShootingRange } from "./scene/ShootingRange";
@@ -24,6 +26,7 @@ export class Game {
   private network!: NetworkManager;
   private weaponController!: WeaponController;
   private killCam!: KillCam;
+  private touchControls!: TouchControls;
 
   private seq = 0;
   private clientTick = 0;
@@ -78,7 +81,34 @@ export class Game {
     });
 
     const overlay = document.getElementById("overlay")!;
+    const showOverlay = () => overlay.classList.remove("hidden");
+    const hideOverlay = () => overlay.classList.add("hidden");
+
+    // ── Touch play: no pointer lock — "locked" just means the game has input.
+    const startTouchPlay = () => {
+      hideOverlay();
+      this.inputManager.setLocked(true);
+      this.touchControls.setVisible(true);
+    };
+    const pauseTouchPlay = () => {
+      this.inputManager.setLocked(false);
+      this.touchControls.setVisible(false);
+      showOverlay();
+    };
+    this.touchControls = new TouchControls(canvas, this.inputManager, this.hud, pauseTouchPlay);
+
+    // Go fullscreen + landscape on the first tap (needs a user gesture)
+    const goFullscreen = () => {
+      const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+      if (document.fullscreenElement) return;
+      const p = el.requestFullscreen?.({ navigationUI: "hide" }) ?? el.webkitRequestFullscreen?.();
+      Promise.resolve(p)
+        .then(() => (screen.orientation as any)?.lock?.("landscape"))
+        .catch(() => {});
+    };
+
     const requestLock = () => {
+      if (inputMode.isTouch) { goFullscreen(); startTouchPlay(); return; }
       if (document.pointerLockElement === (canvas as unknown as Element)) return;
       if (!document.hasFocus()) return;
       canvas.focus();
@@ -90,7 +120,31 @@ export class Game {
     };
     // Overlay click now only re-locks (game already running — user pressed Escape)
     overlay.addEventListener("click", () => { audio.init(); requestLock(); });
-    canvas.addEventListener("click", () => { audio.init(); requestLock(); });
+    canvas.addEventListener("click", () => {
+      audio.init();
+      if (inputMode.isTouch) { goFullscreen(); return; } // already playing
+      requestLock();
+    });
+
+    // Touch devices start playing straight away; there is no pointer to lock.
+    if (inputMode.isTouch) startTouchPlay();
+
+    // Live switch between touch and keyboard/mouse (e.g. a Bluetooth keyboard)
+    inputMode.onChange((kind) => {
+      const playing = this.inputManager.locked;
+      if (kind === "touch") {
+        if (document.pointerLockElement) document.exitPointerLock();
+        if (playing || overlay.classList.contains("hidden")) startTouchPlay();
+      } else {
+        this.touchControls.setVisible(false);
+        if (playing && !document.pointerLockElement) {
+          // Keyboard/mouse needs pointer lock — ask for a click to resume
+          this.inputManager.setLocked(false);
+          showOverlay();
+        }
+      }
+    });
+
     document.addEventListener("keydown", (e) => {
       if (e.code === "Space" && !this.inputManager.locked) {
         e.preventDefault();
@@ -113,6 +167,7 @@ export class Game {
     });
 
     document.addEventListener("pointerlockchange", () => {
+      if (inputMode.isTouch) return; // touch play doesn't use pointer lock
       const locked = document.pointerLockElement === (canvas as unknown as Element);
       this.inputManager.setLocked(locked);
       // Only show the overlay if lock was lost via Escape (document still has focus).
@@ -139,6 +194,7 @@ export class Game {
       const frameDt = Math.min(engine.getDeltaTime() / 1000, 0.05); // cap at 50ms
       this.network.interpolateRemotePlayers(frameDt);
       this.hud.update();
+      this.touchControls.update();
       this.localPlayer.updateAirborne(frameDt);
       if (this.killCam.isActive()) this.killCam.tick(frameDt);
 

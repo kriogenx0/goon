@@ -1,5 +1,7 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { Game } from "./Game";
+// Imported for its side effect: tags <body> with touch-mode so the menu adapts.
+import "./input/InputMode";
 
 // ── Error overlay ──────────────────────────────────────────────────────────────
 const errorLog = document.getElementById("error-log") as HTMLDivElement;
