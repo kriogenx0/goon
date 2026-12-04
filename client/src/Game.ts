@@ -58,6 +58,8 @@ export class Game {
     await this.localPlayer.init();
 
     this.postProcessing = new PostProcessing(scene, this.localPlayer.camera);
+    // Handle for automated screenshots/tests (camera placement, scene stats).
+    (window as any).__goon = { engine, scene, camera: this.localPlayer.camera };
 
     this.hud = new HUD(engine, scene, this.localPlayer);
     this.killCam = new KillCam(this.hud["adt"] as any, this.localPlayer);

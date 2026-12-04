@@ -1,91 +1,116 @@
 import {
-  Scene, DirectionalLight, HemisphericLight,
-  Vector3, Color3, MeshBuilder, Mesh, AbstractMesh,
+  Scene, DirectionalLight, HemisphericLight, Vector3, Color3, MeshBuilder, Mesh, AbstractMesh,
+  CubeTexture, EquiRectangularCubeTexture, StandardMaterial, Texture, PBRBaseMaterial,
 } from "@babylonjs/core";
 import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
-import { SkyMaterial } from "@babylonjs/materials/sky";
+import { isHighQuality } from "./Quality";
 
 interface ShadowCasterSource {
   shadowCasters: Mesh[];
 }
 
-/** Direction the sunlight travels (from sun toward ground). Mid-afternoon. */
-export const SUN_DIRECTION = new Vector3(-0.55, -0.85, 0.40).normalize();
+/**
+ * Direction the sunlight travels (from sun toward ground). It matches the
+ * sun in the photographed sky (Poly Haven "Kloofendal 48d Partly Cloudy",
+ * sun ≈ 48° above the horizon), so shadows fall away from where the sun is
+ * actually visible in the sky.
+ */
+const SUN_ELEVATION = 48.2 * Math.PI / 180;
+const SUN_AZIMUTH = 0.66;  // radians from +X toward +Z: where the sun sits in the HDRI
+export const SUN_DIRECTION = new Vector3(
+  -Math.cos(SUN_ELEVATION) * Math.cos(SUN_AZIMUTH),
+  -Math.sin(SUN_ELEVATION),
+  -Math.cos(SUN_ELEVATION) * Math.sin(SUN_AZIMUTH),
+).normalize();
+
+/** Linear-space colour of the sky at the horizon; fog fades distant terrain into it. */
+export const HORIZON_COLOR = new Color3(0.36, 0.40, 0.48);
 
 export class Lighting {
   shadowGenerator: CascadedShadowGenerator;
   sun: DirectionalLight;
 
   constructor(scene: Scene, arenaMap: ShadowCasterSource) {
-    // Lighting is authored in linear HDR and tone-mapped (ACES) by the
-    // post-process pipeline, so the sun can be bright without clipping and
-    // shadowed faces still get real sky fill instead of going pitch black.
+    // Image-based lighting: all ambient/sky light comes from a real HDR sky
+    // photograph (prefiltered .env), with the sun clipped out of it so it can
+    // be a proper shadow-casting directional light. No flat ambient term.
+    const env = CubeTexture.CreateFromPrefilteredData("/assets/textures/sky/sky.env", scene);
+    env.rotationY = 0;
+    scene.environmentTexture = env;
+    scene.environmentIntensity = 1.0;
+    scene.ambientColor.set(0, 0, 0);
 
-    // ── Sky fill ──────────────────────────────────────────────────────────
-    const hemi = new HemisphericLight("hemi", new Vector3(0, 1, 0), scene);
-    hemi.intensity   = 0.65;
-    hemi.diffuse     = new Color3(0.72, 0.82, 1.00); // blue sky from above
-    hemi.groundColor = new Color3(0.40, 0.36, 0.30); // warm bounce from the ground
-    hemi.specular    = Color3.Black();
+    // Older Standard (non-PBR) materials — shooting range walls, pickups,
+    // dropped weapons — don't read the HDRI, so they get an equivalent sky
+    // fill from a hemisphere light that PBR surfaces ignore.
+    const legacyFill = new HemisphericLight("legacySkyFill", new Vector3(0, 1, 0), scene);
+    legacyFill.intensity = 0.6;
+    legacyFill.diffuse = new Color3(0.72, 0.8, 0.95);
+    legacyFill.groundColor = new Color3(0.32, 0.3, 0.26);
+    legacyFill.specular = Color3.Black();
+    const canAffect = legacyFill.canAffectMesh.bind(legacyFill);
+    legacyFill.canAffectMesh = (m: AbstractMesh) => !(m.material instanceof PBRBaseMaterial) && canAffect(m);
 
-    // ── Sun ──────────────────────────────────────────────────────────────
+    // ── Sun: ~5500K afternoon sunlight, about 5× the sky's illuminance ───
     const sun = new DirectionalLight("sun", SUN_DIRECTION, scene);
     sun.position  = SUN_DIRECTION.scale(-150);
-    sun.intensity = 2.1;
-    sun.diffuse   = new Color3(1.0, 0.93, 0.80);
-    sun.specular  = new Color3(0.9, 0.85, 0.75);
+    sun.intensity = 2.6;
+    sun.diffuse   = new Color3(1.0, 0.94, 0.86);
+    sun.specular  = new Color3(1.0, 0.94, 0.86);
     sun.shadowMinZ = 0;
     sun.shadowMaxZ = 400;
     this.sun = sun;
 
-    // ── Cascaded shadows: sharp up close, still present in the distance ──
-    const csm = new CascadedShadowGenerator(2048, sun);
-    csm.numCascades = 3;
-    csm.lambda = 0.8;
-    csm.shadowMaxZ = 140;               // cascades cover the first 140m of view
+    // ── Cascaded shadows: crisp contact shadows up close, present far away ─
+    const csm = new CascadedShadowGenerator(isHighQuality ? 2048 : 1024, sun);
+    csm.numCascades = isHighQuality ? 3 : 2;
+    csm.lambda = 0.85;
+    csm.shadowMaxZ = isHighQuality ? 160 : 90;
     csm.cascadeBlendPercentage = 0.08;
     csm.stabilizeCascades = true;
     csm.depthClamp = true;
     csm.usePercentageCloserFiltering = true;
-    csm.filteringQuality = CascadedShadowGenerator.QUALITY_MEDIUM;
-    csm.bias = 0.004;
+    csm.filteringQuality = isHighQuality ? CascadedShadowGenerator.QUALITY_HIGH : CascadedShadowGenerator.QUALITY_LOW;
+    // Soft penumbra that widens with distance from the caster, like real sun shadows
+    csm.contactHardeningLightSizeUVRatio = 0.04;
+    csm.bias = 0.003;
     csm.normalBias = 0.02;
-    csm.darkness = 0;                   // hemi light provides the fill
+    csm.darkness = 0;                   // the sky (IBL) provides all the fill
     csm.transparencyShadow = true;      // foliage alpha casts dappled shadows
     this.shadowGenerator = csm;
 
-    // Static city geometry is merged into a few large meshes, so every
-    // caster can be included cheaply (previously only 20 were, and those
-    // were mostly cliffs and sidewalks — buildings cast no shadows at all).
     for (const mesh of arenaMap.shadowCasters) {
       csm.addShadowCaster(mesh, true);
     }
 
     this.buildSky(scene);
 
-    // ── Atmosphere: fog colour matches the sky's horizon haze ────────────
-    scene.ambientColor.set(0.0, 0.0, 0.0);
-    scene.clearColor.set(0.73, 0.82, 0.92, 1);
+    // ── Aerial perspective: distant land fades into the horizon haze ─────
+    scene.clearColor.set(HORIZON_COLOR.r, HORIZON_COLOR.g, HORIZON_COLOR.b, 1);
     scene.fogMode    = Scene.FOGMODE_EXP2;
-    scene.fogDensity = 0.0032;
-    scene.fogColor   = new Color3(0.73, 0.82, 0.92);
+    scene.fogDensity = 0.0017;
+    scene.fogColor   = HORIZON_COLOR.clone();
   }
 
-  /** Physically based atmospheric-scattering sky, with the sun where the light comes from. */
+  /** Photographed sky dome (same HDRI the lighting comes from). */
   private buildSky(scene: Scene) {
-    const sky = new SkyMaterial("skyMat", scene);
-    sky.backFaceCulling = false;
-    sky.useSunPosition = true;
-    sky.sunPosition = SUN_DIRECTION.scale(-100);
-    sky.luminance = 1.0;
-    sky.turbidity = 9;
-    sky.rayleigh = 2.2;
-    sky.mieCoefficient = 0.004;
-    sky.mieDirectionalG = 0.85;
-    sky.dithering = true;
+    const size = isHighQuality ? 1024 : 512;
+    const skyTex = new EquiRectangularCubeTexture("/assets/textures/sky/sky.jpg", scene, size);
+    skyTex.coordinatesMode = Texture.SKYBOX_MODE;
+
+    const mat = new StandardMaterial("skyMat", scene);
+    mat.backFaceCulling = false;
+    mat.reflectionTexture = skyTex;
+    mat.disableLighting = true;
+    mat.diffuseColor = Color3.Black();
+    mat.specularColor = Color3.Black();
+    // The JPG is display-referred; lift it so it sits above the scene's
+    // midtones after ACES tone mapping, as a real sky does.
+    mat.reflectionTexture.level = 1.2;
+    mat.fogEnabled = false;
 
     const box = MeshBuilder.CreateBox("skyBox", { size: 1000 }, scene);
-    box.material = sky;
+    box.material = mat;
     box.infiniteDistance = true;
     box.isPickable = false;
     box.applyFog = false;
