@@ -6,13 +6,19 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Goon" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <title>GOON</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #000;
+    html, body { width: 100%; height: 100%; height: 100dvh; overflow: hidden; background: #000;
       overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
     body.touch-mode { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     #renderCanvas {
+      position: fixed; inset: 0;
       width: 100%; height: 100%; display: block; touch-action: none; outline: none;
     }
     #overlay {
@@ -60,6 +66,14 @@
     body.touch-mode #overlay .subtitle { margin-bottom: 14px; }
     body.touch-mode .mode-btn { font-size: 14px; padding: 10px 16px; }
     @media (max-height: 480px) { body.touch-mode #overlay .touch-controls { display: none; } }
+    /* Touch extras on the menu / pause screen */
+    #overlay { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+    #touchTools { display: none; gap: 10px; margin-top: 18px; flex-wrap: wrap; justify-content: center; }
+    body.touch-mode.in-game #touchTools { display: flex; }
+    #iosHint { display: none; margin-top: 16px; max-width: 420px; padding: 0 16px; text-align: center;
+      font-size: 13px; line-height: 1.5; color: #d8c890; }
+    body.touch-mode.show-ios-hint #iosHint { display: block; }
+    #iosHint a { color: #f0c060; }
     .mode-btn {
       font-family: monospace; font-size: 13px; padding: 7px 18px;
       background: rgba(255,255,255,0.08); color: #ccc;
@@ -115,11 +129,18 @@
       <div><span>Fire</span> Hold to shoot, drag to aim</div>
       <div><span>Aim / Crouch</span> Tap to toggle</div>
     </div>
+
+    <div id="touchTools">
+      <button class="mode-btn active">Resume</button>
+      <button id="btnMoveControls" class="mode-btn">Move controls</button>
+    </div>
+    <div id="iosHint"></div>
   </div>
   <div id="connecting">Connecting...</div>
   <div id="error-log"><div class="err-hint">` to close</div></div>
   <script>
     const _currentMode = new URLSearchParams(window.location.search).get('mode');
+    if (_currentMode) document.body.classList.add('in-game');
     if (_currentMode) {
       // Game is starting — hide overlay via CSS class (Game.ts manages it from here)
       document.getElementById('overlay').classList.add('hidden');

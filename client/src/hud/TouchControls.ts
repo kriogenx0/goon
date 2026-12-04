@@ -11,7 +11,11 @@
  * The controls are plain DOM over the canvas. Only the buttons take pointer
  * events; every other touch falls through to the canvas, where this class
  * turns it into stick or look input. Visible only in touch mode.
+ *
+ * Players can rearrange the controls (pause menu → Move controls). Each
+ * control's offset from its default spot is saved in localStorage.
  */
+import { canFullscreen, isFullscreen } from "../ui/Fullscreen";
 import type { InputManager, VirtualHold, VirtualPress } from "../input/InputManager";
 import type { HUD } from "./HUD";
 
@@ -23,6 +27,16 @@ const STICK_RADIUS = 56;     // px of thumb travel for full deflection
 const STICK_DEADZONE = 0.12;
 const SPRINT_THRESHOLD = 0.92; // push this far forward to sprint
 const ADS_LOOK_SCALE = 0.55;   // finer aim while aiming down sights
+const LAYOUT_KEY = "goon.touchLayout.v1";
+
+type Offsets = Record<string, [number, number]>;
+
+function loadOffsets(): Offsets {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}");
+    return raw && typeof raw === "object" ? raw : {};
+  } catch { return {}; }
+}
 
 const ICONS: Record<string, string> = {
   fire:     `<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>`,
@@ -37,6 +51,8 @@ const ICONS: Record<string, string> = {
   map:      `<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>`,
   score:    `<path d="M4 6h16M4 12h16M4 18h16"/>`,
   buy:      `<path d="M5 7h14l-1.4 12H6.4z"/><path d="M9 7a3 3 0 0 1 6 0"/>`,
+  fullscreen: `<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>`,
+  exitFullscreen: `<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>`,
 };
 
 const STYLE = `
@@ -82,6 +98,20 @@ const STYLE = `
 #touchHud .stick-hint { position: absolute; left: 50%; top: -18px; transform: translateX(-50%);
   font-size: 9px; letter-spacing: 1.5px; color: rgba(240,208,138,0.9); opacity: 0; transition: opacity 0.15s; }
 #touchHud .stick-base.sprint .stick-hint { opacity: 1; }
+/* Layout editor */
+#touchHud.editing .tb, #touchHud.editing .stick-base { pointer-events: auto; cursor: move;
+  outline: 1.5px dashed rgba(240,208,138,0.85); outline-offset: 3px; touch-action: none; }
+#touchHud.editing .tb.hidden { display: flex; opacity: 0.5; }
+#touchHud.editing .tb.dragging { outline-color: #fff; }
+#touchHud.editing .stick-base { opacity: 1; }
+#touchEditBar { display: none; position: absolute; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 12px);
+  transform: translateX(-50%); pointer-events: auto; align-items: center; gap: 10px;
+  background: rgba(12,13,12,0.85); border: 1px solid rgba(220,224,214,0.3); border-radius: 10px;
+  padding: 8px 10px 8px 14px; color: #dcdcd2; font-size: 13px; letter-spacing: 0.5px; white-space: nowrap; }
+#touchHud.editing #touchEditBar { display: flex; }
+#touchEditBar button { font: inherit; font-size: 13px; padding: 8px 14px; border-radius: 6px; cursor: pointer;
+  background: rgba(255,255,255,0.1); color: #eee; border: 1px solid rgba(255,255,255,0.25); }
+#touchEditBar button.primary { background: rgba(214,170,74,0.85); color: #1a1408; border-color: transparent; font-weight: bold; }
 #rotateHint { display: none; }
 @media (orientation: portrait) {
   body.touch-mode #rotateHint { display: flex; position: fixed; inset: 0; z-index: 300;
@@ -115,6 +145,13 @@ export class TouchControls {
   private adsOn = false;
   private crouchOn = false;
 
+  private offsets: Offsets = loadOffsets();
+  private editing = false;
+  private onEditDone: (() => void) | null = null;
+
+  /** Set by Game: the fullscreen button calls this. */
+  onToggleFullscreen: (() => void) | null = null;
+
   constructor(
     private canvas: HTMLCanvasElement,
     private input: InputManager,
@@ -144,11 +181,28 @@ export class TouchControls {
     this.restStick();
 
     this.buildButtons();
+    this.buildEditBar();
     this.bindCanvas();
-    window.addEventListener("resize", () => { if (!this.pointers.size) this.restStick(); });
+    this.bindDrag(this.stickBase, "stick");
+    this.applyAllOffsets();
+    this.syncFullscreen();
+    window.addEventListener("resize", () => {
+      if (!this.pointers.size) this.restStick();
+      // Rotating or resizing can push a moved control off screen
+      requestAnimationFrame(() => this.applyAllOffsets());
+    });
+  }
+
+  /** Show the right fullscreen icon; hide the button where the browser can't do it (iPhone). */
+  syncFullscreen() {
+    const b = this.buttons.get("fullscreen");
+    if (!b) return;
+    b.classList.toggle("hidden", !canFullscreen());
+    b.querySelector("svg")!.innerHTML = ICONS[isFullscreen() ? "exitFullscreen" : "fullscreen"];
   }
 
   setVisible(on: boolean) {
+    if (!on && this.editing) this.stopEditing(false);
     if (on === this.visible) return;
     this.visible = on;
     this.root.classList.toggle("on", on);
@@ -189,7 +243,8 @@ export class TouchControls {
       { id: "pause", label: "",      icon: "pause", size: 40, pos: { right: safe("right", 14),  top: safe("top", 12) }, extraClass: "small" },
       { id: "score", label: "",      icon: "score", size: 40, pos: { right: safe("right", 62),  top: safe("top", 12) }, extraClass: "small" },
       { id: "map",   label: "",      icon: "map",   size: 40, pos: { right: safe("right", 110), top: safe("top", 12) }, extraClass: "small" },
-      { id: "buy",   label: "",      icon: "buy",   size: 40, pos: { right: safe("right", 158), top: safe("top", 12) }, extraClass: "small hidden" },
+      { id: "fullscreen", label: "", icon: "fullscreen", size: 40, pos: { right: safe("right", 158), top: safe("top", 12) }, extraClass: "small" },
+      { id: "buy",   label: "",      icon: "buy",   size: 40, pos: { right: safe("right", 206), top: safe("top", 12) }, extraClass: "small hidden" },
     ];
 
     for (const s of specs) {
@@ -217,7 +272,9 @@ export class TouchControls {
     let lastX = 0, lastY = 0;
     const active = new Set<number>();
 
+    this.bindDrag(el, id);
     el.addEventListener("pointerdown", (e) => {
+      if (this.editing) return;
       e.preventDefault();
       e.stopPropagation();
       el.setPointerCapture?.(e.pointerId);
@@ -268,6 +325,7 @@ export class TouchControls {
       case "score": this.hud.scoreboard.show(); break;
       case "buy":   if (this.hud.roundPhase === 1) this.hud.buyMenu.toggle(); break;
       case "pause": this.onPause(); break;
+      case "fullscreen": this.onToggleFullscreen?.(); break;
     }
   }
 
@@ -289,12 +347,13 @@ export class TouchControls {
   private bindCanvas() {
     const c = this.canvas;
     c.addEventListener("pointerdown", (e) => {
-      if (!this.visible || e.pointerType === "mouse") return;
+      if (!this.visible || this.editing || e.pointerType === "mouse") return;
       const hasStick = [...this.pointers.values()].some((r) => r.kind === "stick");
       if (e.clientX < window.innerWidth * 0.42 && !hasStick) {
         this.pointers.set(e.pointerId, { kind: "stick", originX: e.clientX, originY: e.clientY });
         this.stickBase.style.left = `${e.clientX}px`;
         this.stickBase.style.top = `${e.clientY}px`;
+        this.stickBase.style.translate = "";
         this.stickBase.classList.add("active");
         this.moveStick(0, 0);
       } else {
@@ -351,9 +410,94 @@ export class TouchControls {
     this.stickBase.classList.remove("active", "sprint");
     this.stickBase.style.left = `calc(env(safe-area-inset-left, 0px) + ${STICK_RADIUS + 64}px)`;
     this.stickBase.style.top = `calc(100% - env(safe-area-inset-bottom, 0px) - ${STICK_RADIUS + 52}px)`;
+    this.applyOffset(this.stickBase, "stick");
     this.stickKnob.style.transform = "translate(0px, 0px)";
     this.input.setVirtualMove(0, 0);
     this.hold("sprint", false);
+  }
+
+  // ── Layout editor ───────────────────────────────────────────────────────────
+
+  /** Let the player drag the controls around. `onDone` runs when they tap Done. */
+  startEditing(onDone: () => void) {
+    this.setVisible(true);
+    this.releaseAll();
+    this.editing = true;
+    this.onEditDone = onDone;
+    this.root.classList.add("editing");
+  }
+
+  private stopEditing(notify: boolean) {
+    if (!this.editing) return;
+    this.editing = false;
+    this.root.classList.remove("editing");
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(this.offsets)); } catch { /* private mode */ }
+    const done = this.onEditDone;
+    this.onEditDone = null;
+    if (notify) done?.();
+  }
+
+  private resetLayout() {
+    this.offsets = {};
+    this.applyAllOffsets();
+  }
+
+  private buildEditBar() {
+    const bar = document.createElement("div");
+    bar.id = "touchEditBar";
+    bar.innerHTML = `<span>Drag controls to move them</span><button data-a="reset">Reset</button><button data-a="done" class="primary">Done</button>`;
+    bar.addEventListener("pointerdown", (e) => e.stopPropagation());
+    bar.querySelector('[data-a="reset"]')!.addEventListener("click", () => this.resetLayout());
+    bar.querySelector('[data-a="done"]')!.addEventListener("click", () => this.stopEditing(true));
+    this.root.appendChild(bar);
+  }
+
+  /** In edit mode, dragging a control moves it (and stores the offset). */
+  private bindDrag(el: HTMLDivElement, id: string) {
+    let drag: { pid: number; x: number; y: number; ox: number; oy: number } | null = null;
+    el.addEventListener("pointerdown", (e) => {
+      if (!this.editing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture?.(e.pointerId);
+      const [ox, oy] = this.offsets[id] ?? [0, 0];
+      drag = { pid: e.pointerId, x: e.clientX, y: e.clientY, ox, oy };
+      el.classList.add("dragging");
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!drag || drag.pid !== e.pointerId) return;
+      this.offsets[id] = [drag.ox + e.clientX - drag.x, drag.oy + e.clientY - drag.y];
+      this.applyOffset(el, id);
+    });
+    const end = (e: PointerEvent) => {
+      if (!drag || drag.pid !== e.pointerId) return;
+      drag = null;
+      el.classList.remove("dragging");
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+  }
+
+  private applyAllOffsets() {
+    for (const [id, el] of this.buttons) this.applyOffset(el, id);
+    if (!this.stickBase.classList.contains("active")) this.applyOffset(this.stickBase, "stick");
+  }
+
+  /** Move a control by its saved offset, kept inside the screen. */
+  private applyOffset(el: HTMLDivElement, id: string) {
+    const off = this.offsets[id];
+    if (!off) { el.style.translate = ""; return; }
+    let [dx, dy] = off;
+    // Measure the control at its default spot to clamp against the screen edges
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0) {
+      const cur = (el.style.translate || "0px 0px").split(" ").map((v) => parseFloat(v) || 0);
+      const baseL = rect.left - cur[0], baseT = rect.top - (cur[1] ?? 0);
+      dx = Math.max(-baseL, Math.min(window.innerWidth - rect.width - baseL, dx));
+      dy = Math.max(-baseT, Math.min(window.innerHeight - rect.height - baseT, dy));
+      this.offsets[id] = [dx, dy];
+    }
+    el.style.translate = `${Math.round(dx)}px ${Math.round(dy)}px`;
   }
 
   private releaseAll() {

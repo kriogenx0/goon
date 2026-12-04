@@ -2,6 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { Game } from "./Game";
 // Imported for its side effect: tags <body> with touch-mode so the menu adapts.
 import "./input/InputMode";
+import { canFullscreen, inIframe, isIOS, isStandalone } from "./ui/Fullscreen";
 
 // ── Error overlay ──────────────────────────────────────────────────────────────
 const errorLog = document.getElementById("error-log") as HTMLDivElement;
@@ -38,6 +39,24 @@ window.addEventListener("keydown", (e) => {
   }
 });
 // ──────────────────────────────────────────────────────────────────────────────
+
+// iPhone Safari can't go fullscreen from a page: point players at the Home Screen.
+function setupIosHint() {
+  if (!isIOS() || isStandalone() || canFullscreen()) return;
+  const hint = document.getElementById("iosHint");
+  if (!hint) return;
+  if (inIframe()) {
+    const a = document.createElement("a");
+    a.href = location.origin + "/";
+    a.target = "_top";
+    a.textContent = "open Goon on its own";
+    hint.append("For full screen, ", a, ", then tap Share and Add to Home Screen.");
+  } else {
+    hint.textContent = "For full screen: tap Share, then Add to Home Screen, and play from the Goon icon.";
+  }
+  document.body.classList.add("show-ios-hint");
+}
+setupIosHint();
 
 async function main() {
   // Check for selected mode FIRST — before loading any heavy assets.

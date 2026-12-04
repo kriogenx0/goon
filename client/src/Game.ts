@@ -2,6 +2,7 @@ import { SceneManager } from "./scene/SceneManager";
 import { InputManager } from "./input/InputManager";
 import { inputMode } from "./input/InputMode";
 import { TouchControls } from "./hud/TouchControls";
+import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from "./ui/Fullscreen";
 import { LocalPlayer } from "./entities/LocalPlayer";
 import { ArenaMap } from "./scene/ArenaMap";
 import { ShootingRange } from "./scene/ShootingRange";
@@ -83,7 +84,10 @@ export class Game {
     });
 
     const overlay = document.getElementById("overlay")!;
-    const showOverlay = () => overlay.classList.remove("hidden");
+    // A tap that pauses also produces a click a moment later, which would land
+    // on the freshly shown overlay and resume at once; ignore that one.
+    let overlayShownAt = 0;
+    const showOverlay = () => { overlay.classList.remove("hidden"); overlayShownAt = performance.now(); };
     const hideOverlay = () => overlay.classList.add("hidden");
 
     // ── Touch play: no pointer lock — "locked" just means the game has input.
@@ -99,14 +103,24 @@ export class Game {
     };
     this.touchControls = new TouchControls(canvas, this.inputManager, this.hud, pauseTouchPlay);
 
-    // Go fullscreen + landscape on the first tap (needs a user gesture)
-    const goFullscreen = () => {
-      const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
-      if (document.fullscreenElement) return;
-      const p = el.requestFullscreen?.({ navigationUI: "hide" }) ?? el.webkitRequestFullscreen?.();
-      Promise.resolve(p)
-        .then(() => (screen.orientation as any)?.lock?.("landscape"))
-        .catch(() => {});
+    // Fullscreen + landscape: browsers only allow it from a tap, so try on
+    // taps while playing. Leaving fullscreen (back gesture, the HUD button)
+    // stops the auto retry until the player resumes or taps the button.
+    let wantFullscreen = true;
+    const goFullscreen = () => { wantFullscreen = true; void enterFullscreen(); };
+    onFullscreenChange(() => {
+      if (!isFullscreen()) wantFullscreen = false;
+      this.touchControls.syncFullscreen();
+      engine.resize();
+    });
+    const autoFullscreen = () => {
+      if (wantFullscreen && inputMode.isTouch && this.inputManager.locked && !isFullscreen()) void enterFullscreen();
+    };
+    document.addEventListener("pointerup", autoFullscreen, true);
+    document.addEventListener("touchend", autoFullscreen, true);
+    this.touchControls.onToggleFullscreen = () => {
+      if (isFullscreen()) { wantFullscreen = false; exitFullscreen(); }
+      else goFullscreen();
     };
 
     const requestLock = () => {
@@ -121,11 +135,22 @@ export class Game {
         ?? canvas.requestPointerLock();
     };
     // Overlay click now only re-locks (game already running — user pressed Escape)
-    overlay.addEventListener("click", () => { audio.init(); requestLock(); });
+    overlay.addEventListener("click", () => {
+      if (performance.now() - overlayShownAt < 450) return;
+      audio.init();
+      requestLock();
+    });
     canvas.addEventListener("click", () => {
       audio.init();
       if (inputMode.isTouch) { goFullscreen(); return; } // already playing
       requestLock();
+    });
+
+    // Pause menu (touch): rearrange the on-screen controls
+    document.getElementById("btnMoveControls")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      hideOverlay();
+      this.touchControls.startEditing(() => startTouchPlay());
     });
 
     // Touch devices start playing straight away; there is no pointer to lock.
@@ -222,5 +247,8 @@ export class Game {
     });
 
     window.addEventListener("resize", () => engine.resize());
+    // iOS Safari: toolbars sliding in/out change the visual viewport, not always the window
+    window.visualViewport?.addEventListener("resize", () => engine.resize());
+    window.addEventListener("orientationchange", () => setTimeout(() => engine.resize(), 250));
   }
 }
