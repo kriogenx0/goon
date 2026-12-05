@@ -1,0 +1,86 @@
+{
+  "environment/polyhaven/boulder_01.glb": {
+    "near": true,
+    "far": true
+  },
+  "environment/polyhaven/rock_moss_set_01.glb": {
+    "near": true,
+    "far": true
+  },
+  "environment/polyhaven/rock_moss_set_02.glb": {
+    "near": true,
+    "far": true
+  },
+  "environment/polyhaven/wooden_military_crate.glb": {
+    "near": true,
+    "far": true
+  },
+  "environment/polyhaven/old_military_crate.glb": {
+    "near": true,
+    "far": true
+  },
+  "environment/polyhaven/metal_trash_can.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/barrel_01.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/utility_box_02.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/wooden_crate_02.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/concrete_road_barrier.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/steel_frame_shelves_01.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/old_tyre.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/polyhaven/metal_jerrycan_green.glb": {
+    "near": false,
+    "far": true
+  },
+  "vehicles/abandoned/sedan-abandoned-grey.glb": {
+    "near": false,
+    "far": true
+  },
+  "vehicles/abandoned/sedan-wrecked.glb": {
+    "near": false,
+    "far": true
+  },
+  "vehicles/abandoned/suv-abandoned-black.glb": {
+    "near": false,
+    "far": true
+  },
+  "vehicles/abandoned/suv-burned.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/trees/pine_medium.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/trees/pine_large.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/trees/oak_medium.glb": {
+    "near": false,
+    "far": true
+  },
+  "environment/trees/ash_large.glb": {
+    "near": false,
+    "far": true
+  }
+}

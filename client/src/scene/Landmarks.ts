@@ -1,9 +1,8 @@
 import {
-  Scene, Mesh, MeshBuilder, VertexData, VertexBuffer, Material, Matrix, Quaternion, Vector3, Color3, AbstractMesh,
+  Scene, Mesh, MeshBuilder, VertexData, VertexBuffer, Material, Color3, AbstractMesh,
 } from "@babylonjs/core";
-import { ModelHub, ModelInstance } from "./ModelHub";
+import { ModelHub } from "./ModelHub";
 import { surface, plainPBR } from "../materials/Surfaces";
-import { isHighQuality } from "./Quality";
 import {
   STRUCTURE_BOXES, DECOR, POI_PROPS, WOOD_TREES, DIRT_ROADS,
   StructMat, PoiPropKind, Decor, getTerrainHeight,
@@ -15,8 +14,8 @@ import {
  *   calls for ~1,100 boxes), with world-space UVs and baked weathering;
  * - landmarks that aren't boxes (radio mast, silos, water tower, pitched
  *   roofs, spire) are merged per material the same way;
- * - repeated models (barriers, shelves, cars, rocks, woodland trees) are
- *   thin instances: one draw call per model part however many are placed.
+ * - repeated models (barriers, shelves, cars, rocks, woodland trees) use
+ *   ModelHub's GPU instancing and distance LODs, like the rest of the scenery.
  */
 export class Landmarks {
   private mats = new Map<string, Material>();
@@ -29,7 +28,9 @@ export class Landmarks {
     this.buildStructures(cast);
     this.buildDecor(cast);
     this.buildRoads();
-    await Promise.all([this.buildProps(cast), this.buildWoods(cast)]);
+    // Instanced models get receiveShadows from ModelHub; they only need adding as casters.
+    const caster = (m: AbstractMesh) => onShadowCaster?.(m);
+    await Promise.all([this.buildProps(caster), this.buildWoods(caster)]);
   }
 
   // ── Materials ──────────────────────────────────────────────────────────────
@@ -357,7 +358,7 @@ export class Landmarks {
       "vehicles/abandoned/sedan-abandoned-grey.glb", "vehicles/abandoned/suv-abandoned-black.glb",
       "vehicles/abandoned/sedan-wrecked.glb", "vehicles/abandoned/suv-burned.glb",
     ];
-    // File, fit axis and default size (m) per kind; each instance scales a 1 m template.
+    // File, fit axis and default size (m) per kind.
     const SPEC: Record<PoiPropKind, { file: string; axis: "x" | "y" | "z" | "max"; size: number }> = {
       barrier:       { file: "environment/polyhaven/concrete_road_barrier.glb", axis: "x", size: 1.55 },
       shelves:       { file: "environment/polyhaven/steel_frame_shelves_01.glb", axis: "y", size: 2.0 },
@@ -371,21 +372,21 @@ export class Landmarks {
       rock:          { file: "environment/polyhaven/rock_moss_set_02.glb", axis: "max", size: 3 },
       boulder:       { file: "environment/polyhaven/boulder_01.glb", axis: "max", size: 2 },
     };
-    const byFile = new Map<string, { axis: "x" | "y" | "z" | "max"; mats: Matrix[] }>();
-    for (const p of POI_PROPS) {
-      const spec = SPEC[p.kind];
-      const file = p.kind === "car" ? CARS[(p.variant ?? 0) % CARS.length] : spec.file;
-      if (!byFile.has(file)) byFile.set(file, { axis: spec.axis, mats: [] });
-      const size = p.size ?? spec.size;
-      byFile.get(file)!.mats.push(Matrix.Compose(
-        new Vector3(size, size, size), Quaternion.FromEulerAngles(0, p.rot, 0), new Vector3(p.x, p.y, p.z),
-      ));
-    }
     const hub = ModelHub.get(this.scene);
-    await Promise.all([...byFile].map(async ([file, { axis, mats }]) => {
-      const inst = await hub.instantiate(file, { fit: { size: 1, axis, anchor: "ground" } });
+    await Promise.all(POI_PROPS.map(async (p) => {
+      const spec = SPEC[p.kind];
+      const isCar = p.kind === "car";
+      const file = isCar ? CARS[(p.variant ?? 0) % CARS.length] : spec.file;
+      const inst = await hub.instantiate(file, {
+        fit: { size: p.size ?? spec.size, axis: spec.axis, anchor: "ground" },
+        // GPU-instanced with the coarse LOD further out (see ModelHub).
+        instanced: { farAt: isCar ? 35 : 25, receiveShadows: true },
+        onMesh: (m) => cast(m),
+      });
       if (!inst) return;
-      addThinInstances(inst, mats, cast);
+      inst.root.position.set(p.x, p.y, p.z);
+      inst.root.rotation.y = p.rot;
+      inst.freeze();
     }));
   }
 
@@ -395,26 +396,20 @@ export class Landmarks {
       "environment/trees/pine_medium.glb", "environment/trees/pine_large.glb",
       "environment/trees/oak_medium.glb", "environment/trees/ash_large.glb",
     ];
-    const placements: Matrix[][] = FILES.map(() => []);
-    const trees = isHighQuality ? WOOD_TREES : WOOD_TREES.filter((_, i) => i % 3 !== 2);
-    for (const t of trees) {
-      // Mostly pines in the groves
-      const v = t.variant < 3 ? t.variant % 2 : 2 + (t.variant % 2);
-      placements[v].push(Matrix.Compose(
-        new Vector3(t.height, t.height, t.height), Quaternion.FromEulerAngles(0, t.rot, 0),
-        new Vector3(t.x, getTerrainHeight(t.x, t.z) - 0.15, t.z),
-      ));
-    }
     const hub = ModelHub.get(this.scene);
-    await Promise.all(FILES.map(async (file, i) => {
-      if (placements[i].length === 0) return;
-      const inst = await hub.instantiate(file, { fit: { size: 1, axis: "y", anchor: "base" } });
+    // Every tree is drawn on every tier: their trunks are solid.
+    await Promise.all(WOOD_TREES.map(async (t) => {
+      // Mostly pines in the groves
+      const file = FILES[t.variant < 3 ? t.variant % 2 : 2 + (t.variant % 2)];
+      const inst = await hub.instantiate(file, {
+        fit: { size: t.height, axis: "y", anchor: "base" },
+        instanced: { farAt: 45, receiveShadows: true },
+        onMesh: (m) => cast(m),
+      });
       if (!inst) return;
-      for (const m of (await hub.load(file))?.materials ?? []) {
-        const pm = m as Material & { alphaCutOff?: number; twoSidedLighting?: boolean };
-        if (pm.alphaCutOff !== undefined) { pm.alphaCutOff = 0.22; pm.twoSidedLighting = true; }
-      }
-      addThinInstances(inst, placements[i], cast);
+      inst.root.position.set(t.x, getTerrainHeight(t.x, t.z) - 0.15, t.z);
+      inst.root.rotation.y = t.rot;
+      inst.freeze();
     }));
   }
 }
@@ -424,7 +419,6 @@ export class Landmarks {
 /** Accumulates axis-aligned boxes into one mesh with world UVs and vertex colours. */
 class Geo {
   pos: number[] = []; nor: number[] = []; uv: number[] = []; col: number[] = []; idx: number[] = [];
-  private faces: Array<{ n: [number, number, number]; c: number[][] }> = [];
 
   box(x: number, y: number, z: number, w: number, h: number, d: number, tint: readonly number[], groundY: number, grime: number) {
     const x0 = x - w / 2, x1 = x + w / 2, y0 = y - h / 2, y1 = y + h / 2, z0 = z - d / 2, z1 = z + d / 2;
@@ -465,20 +459,6 @@ class Geo {
     m.freezeWorldMatrix();
     m.doNotSyncBoundingInfo = true;
     return m;
-  }
-}
-
-function addThinInstances(inst: ModelInstance, placements: Matrix[], cast: (m: AbstractMesh) => void) {
-  for (const mesh of inst.meshes) {
-    if (!(mesh instanceof Mesh) || mesh.getTotalVertices() === 0) continue;
-    const w = mesh.computeWorldMatrix(true).clone();
-    const wInv = w.clone().invert();
-    // Thin-instance matrices apply before the mesh's own world matrix:
-    // v·W·P (fit, then place) == v·(W·P·W⁻¹)·W
-    mesh.thinInstanceAdd(placements.map(p => w.multiply(p).multiply(wInv)), true);
-    mesh.thinInstanceRefreshBoundingInfo(false);
-    mesh.isPickable = false;
-    cast(mesh);
   }
 }
 

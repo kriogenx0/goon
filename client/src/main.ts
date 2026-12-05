@@ -2,7 +2,9 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { Game } from "./Game";
 // Imported for its side effect: tags <body> with touch-mode so the menu adapts.
 import "./input/InputMode";
+import { LoadingScreen } from "./ui/LoadingScreen";
 import { canFullscreen, inIframe, isIOS, isStandalone } from "./ui/Fullscreen";
+import { setupQualityPicker } from "./ui/QualityPicker";
 
 // ── Error overlay ──────────────────────────────────────────────────────────────
 const errorLog = document.getElementById("error-log") as HTMLDivElement;
@@ -57,6 +59,7 @@ function setupIosHint() {
   document.body.classList.add("show-ios-hint");
 }
 setupIosHint();
+setupQualityPicker();
 
 async function main() {
   // Check for selected mode FIRST — before loading any heavy assets.
@@ -67,9 +70,18 @@ async function main() {
     return;
   }
 
-  await RAPIER.init();
-  const game = new Game();
-  await game.start();
+  const loader = new LoadingScreen();
+  try {
+    loader.stage("Starting physics…", 0.03, 0.1);
+    await RAPIER.init();
+    const game = new Game();
+    await game.start(loader);
+    await loader.waitUntilReady();
+    loader.finish();
+  } catch (err) {
+    loader.fail(err);
+    throw err;
+  }
 }
 
 main().catch((err) => {
