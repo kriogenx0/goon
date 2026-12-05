@@ -2,6 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { Game } from "./Game";
 // Imported for its side effect: tags <body> with touch-mode so the menu adapts.
 import "./input/InputMode";
+import { LoadingScreen } from "./ui/LoadingScreen";
 import { canFullscreen, inIframe, isIOS, isStandalone } from "./ui/Fullscreen";
 import { setupQualityPicker } from "./ui/QualityPicker";
 
@@ -69,9 +70,18 @@ async function main() {
     return;
   }
 
-  await RAPIER.init();
-  const game = new Game();
-  await game.start();
+  const loader = new LoadingScreen();
+  try {
+    loader.stage("Starting physics…", 0.03, 0.1);
+    await RAPIER.init();
+    const game = new Game();
+    await game.start(loader);
+    await loader.waitUntilReady();
+    loader.finish();
+  } catch (err) {
+    loader.fail(err);
+    throw err;
+  }
 }
 
 main().catch((err) => {

@@ -15,6 +15,7 @@ import { audio } from "./scene/AudioEngine";
 import { KillCam } from "./scene/KillCam";
 import { Mesh } from "@babylonjs/core";
 import { AutoQuality } from "./scene/Quality";
+import type { LoadingScreen } from "./ui/LoadingScreen";
 
 export class Game {
   private sceneManager!: SceneManager;
@@ -33,13 +34,18 @@ export class Game {
   private seq = 0;
   private clientTick = 0;
 
-  async start() {
+  /** Build the world and start the render loop. The loader tracks the async loading work. */
+  async start(loader: LoadingScreen) {
     const canvas = document.getElementById("renderCanvas") as unknown as HTMLCanvasElement;
     this.sceneManager = new SceneManager(canvas);
     const { engine, scene } = this.sceneManager;
     // Nothing reacts to the pointer hovering over meshes (shots use their own
     // ray), so skip the per-move pick through every mesh in the city.
     scene.skipPointerMovePicking = true;
+    loader.watchScene(scene);
+    loader.stage("Building the map…", 0.1, 0.2);
+    // Let the bar paint before the synchronous map build blocks the thread.
+    await new Promise((r) => requestAnimationFrame(r));
 
     this.inputManager = new InputManager(canvas);
 
@@ -57,8 +63,9 @@ export class Game {
     this.lighting = new Lighting(scene, mapForLighting);
     // Scatter terrain rocks async (non-blocking) — arena only
     if (this.arenaMap) {
-      this.arenaMap.init((m) => this.lighting.addDynamicShadowCaster(m)).catch(() => {});
+      loader.track(this.arenaMap.init((m) => this.lighting.addDynamicShadowCaster(m)));
     }
+    loader.stage("Loading models and textures…", 0.2, 0.85);
     this.localPlayer = new LocalPlayer(scene, this.inputManager);
     await this.localPlayer.init();
 
