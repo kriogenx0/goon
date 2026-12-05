@@ -74,6 +74,32 @@
       font-size: 13px; line-height: 1.5; color: #d8c890; }
     body.touch-mode.show-ios-hint #iosHint { display: block; }
     #iosHint a { color: #f0c060; }
+    /* Loading screen: shown while a mode's world loads (body.loading set below) */
+    #loader {
+      position: fixed; inset: 0; z-index: 150; display: none;
+      flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+      background: radial-gradient(ellipse at center, #1a1a1d 0%, #000 75%);
+      color: #fff; font-family: monospace; transition: opacity 0.5s ease;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    body.loading #loader, #loader.done { display: flex; }
+    #loader.done { opacity: 0; pointer-events: none; }
+    #loader h1 { font-size: 52px; letter-spacing: 10px; color: #e33; }
+    #loader .loader-mode { font-size: 14px; color: #aaa; letter-spacing: 2px; text-transform: uppercase; }
+    #loader .loader-track {
+      width: min(420px, 80vw); height: 6px; border-radius: 3px; overflow: hidden;
+      background: rgba(255,255,255,0.12);
+    }
+    #loaderBar {
+      height: 100%; width: 100%; background: #e33; transform-origin: left center;
+      transform: scaleX(0); transition: transform 0.25s ease-out;
+    }
+    #loader .loader-row { width: min(420px, 80vw); display: flex; justify-content: space-between;
+      gap: 12px; font-size: 13px; color: #ccc; }
+    #loaderPct { color: #f0c060; font-weight: bold; }
+    #loader.failed #loaderBar { background: #777; }
+    #loader.failed #loaderStatus { color: #ff7777; white-space: normal; }
+    @media (prefers-reduced-motion: reduce) { #loaderBar, #loader { transition: none; } }
     .mode-btn {
       font-family: monospace; font-size: 13px; padding: 7px 18px;
       background: rgba(255,255,255,0.08); color: #ccc;
@@ -136,6 +162,12 @@
     </div>
     <div id="iosHint"></div>
   </div>
+  <div id="loader" role="progressbar" aria-label="Loading game" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <h1>GOON</h1>
+    <div class="loader-mode" id="loaderMode"></div>
+    <div class="loader-track"><div id="loaderBar"></div></div>
+    <div class="loader-row"><span id="loaderStatus" aria-live="polite">Loading…</span><span id="loaderPct">0%</span></div>
+  </div>
   <div id="connecting">Connecting...</div>
   <div id="error-log"><div class="err-hint">` to close</div></div>
   <script>
@@ -144,6 +176,10 @@
     if (_currentMode) {
       // Game is starting — hide overlay via CSS class (Game.ts manages it from here)
       document.getElementById('overlay').classList.add('hidden');
+      // Loading screen covers the world until it is ready (LoadingScreen.ts)
+      document.body.classList.add('loading');
+      const modeNames = { tdm: 'Team Deathmatch', dm: 'Deathmatch', br: 'BR Solo', squads: 'BR Squads', range: 'Shooting Range' };
+      document.getElementById('loaderMode').textContent = modeNames[_currentMode] || '';
     }
 
     function selectMode(mode) {
