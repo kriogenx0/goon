@@ -2,41 +2,21 @@ import {
   Scene, Camera, BlackAndWhitePostProcess, DefaultRenderingPipeline,
   ImageProcessingConfiguration, Color4, SSAO2RenderingPipeline,
 } from "@babylonjs/core";
-import { isHighQuality } from "./Quality";
+import { quality, QualityProfile } from "./Quality";
 
 export class PostProcessing {
   private bwPass: BlackAndWhitePostProcess | null = null;
   private camera: Camera;
+  private scene: Scene;
   readonly pipeline: DefaultRenderingPipeline;
-  readonly ssao: SSAO2RenderingPipeline | null = null;
+  ssao: SSAO2RenderingPipeline | null = null;
 
   constructor(scene: Scene, camera: Camera) {
     this.camera = camera;
-    const engine = scene.getEngine();
-
-    // Low tier renders slightly under native resolution on high-DPI screens.
-    if (!isHighQuality) engine.setHardwareScalingLevel(Math.max(1, (window.devicePixelRatio || 1) / 1.5));
-
-    // ── Ambient occlusion: darkens creases, corners and contact areas the
-    // sky can't reach (under cars, where walls meet the ground, eaves).
-    if (isHighQuality && engine.webGLVersion >= 2 && SSAO2RenderingPipeline.IsSupported) {
-      const ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera], false);
-      ssao.radius = 1.2;
-      ssao.totalStrength = 1.1;
-      ssao.base = 0.12;
-      ssao.samples = 16;
-      ssao.maxZ = 120;
-      ssao.minZAspect = 0.4;
-      ssao.expensiveBlur = true;
-      ssao.bilateralSamples = 12;
-      this.ssao = ssao;
-    }
+    this.scene = scene;
 
     // ── Camera response: HDR → ACES film curve, lens and sensor character ─
     const p = new DefaultRenderingPipeline("main", true, scene, [camera]);
-    if (engine.webGLVersion >= 2 && isHighQuality) p.samples = 4;  // MSAA on the HDR target
-    else p.fxaaEnabled = true;
-
     p.imageProcessingEnabled = true;
     const ip = p.imageProcessing;
     ip.toneMappingEnabled = true;
@@ -54,22 +34,59 @@ export class PostProcessing {
     p.bloomEnabled = true;
     p.bloomThreshold = 0.9;
     p.bloomWeight = 0.12;
-    p.bloomKernel = 64;
     p.bloomScale = 0.5;
 
-    if (isHighQuality) {
-      // Fine sensor grain and a hint of lens fringing break up the "clean CG" look
-      p.grainEnabled = true;
-      p.grain.intensity = 6;
-      p.grain.animated = true;
-      p.chromaticAberrationEnabled = true;
-      p.chromaticAberration.aberrationAmount = 6;
-      p.chromaticAberration.radialIntensity = 0.6;
-      p.sharpenEnabled = true;
-      p.sharpen.edgeAmount = 0.15;
-    }
+    // Fine sensor grain and a hint of lens fringing break up the "clean CG" look
+    p.grain.intensity = 6;
+    p.grain.animated = true;
+    p.chromaticAberration.aberrationAmount = 6;
+    p.chromaticAberration.radialIntensity = 0.6;
+    p.sharpen.edgeAmount = 0.15;
 
     this.pipeline = p;
+    this.apply(quality.profile);
+    quality.onChange((q) => this.apply(q));
+  }
+
+  /** Applies a quality tier and the current render resolution; safe to call any time. */
+  apply(q: QualityProfile) {
+    const engine = this.scene.getEngine();
+    engine.setHardwareScalingLevel(1 / quality.pixelRatio);
+
+    const p = this.pipeline;
+    const msaa = engine.webGLVersion >= 2 ? q.msaa : 0;
+    if (p.samples !== Math.max(1, msaa)) p.samples = Math.max(1, msaa);
+    p.fxaaEnabled = msaa === 0;
+    if (p.bloomKernel !== q.bloomKernel) p.bloomKernel = q.bloomKernel;
+    p.grainEnabled = q.grain;
+    p.chromaticAberrationEnabled = q.lensFx;
+    p.sharpenEnabled = q.lensFx;
+    this.setSSAO(q.ssao);
+  }
+
+  /**
+   * Ambient occlusion: darkens creases, corners and contact areas the sky
+   * can't reach (under cars, where walls meet the ground, eaves). The most
+   * expensive pass, so it is built only when a tier wants it.
+   */
+  private setSSAO(on: boolean) {
+    const engine = this.scene.getEngine();
+    on = on && engine.webGLVersion >= 2 && SSAO2RenderingPipeline.IsSupported;
+    if (on && !this.ssao) {
+      const ssao = new SSAO2RenderingPipeline("ssao", this.scene, { ssaoRatio: 0.5, blurRatio: 1 }, [this.camera], false);
+      ssao.radius = 1.2;
+      ssao.totalStrength = 1.1;
+      ssao.base = 0.12;
+      ssao.samples = 12;
+      ssao.maxZ = 120;
+      ssao.minZAspect = 0.4;
+      ssao.expensiveBlur = true;
+      ssao.bilateralSamples = 8;
+      this.ssao = ssao;
+    } else if (!on && this.ssao) {
+      this.ssao.dispose(false);
+      this.ssao = null;
+    }
   }
 
   /** Call when the local player dies — applies full greyscale. */

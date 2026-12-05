@@ -3,7 +3,7 @@ import {
   CubeTexture, EquiRectangularCubeTexture, StandardMaterial, Texture, PBRBaseMaterial,
 } from "@babylonjs/core";
 import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
-import { isHighQuality } from "./Quality";
+import { quality, QualityProfile } from "./Quality";
 
 interface ShadowCasterSource {
   shadowCasters: Mesh[];
@@ -62,15 +62,12 @@ export class Lighting {
     this.sun = sun;
 
     // ── Cascaded shadows: crisp contact shadows up close, present far away ─
-    const csm = new CascadedShadowGenerator(isHighQuality ? 2048 : 1024, sun);
-    csm.numCascades = isHighQuality ? 3 : 2;
+    const csm = new CascadedShadowGenerator(quality.initial.shadowSize, sun);
     csm.lambda = 0.85;
-    csm.shadowMaxZ = isHighQuality ? 160 : 90;
     csm.cascadeBlendPercentage = 0.08;
     csm.stabilizeCascades = true;
     csm.depthClamp = true;
     csm.usePercentageCloserFiltering = true;
-    csm.filteringQuality = isHighQuality ? CascadedShadowGenerator.QUALITY_HIGH : CascadedShadowGenerator.QUALITY_LOW;
     // Soft penumbra that widens with distance from the caster, like real sun shadows
     csm.contactHardeningLightSizeUVRatio = 0.04;
     csm.bias = 0.003;
@@ -78,6 +75,8 @@ export class Lighting {
     csm.darkness = 0;                   // the sky (IBL) provides all the fill
     csm.transparencyShadow = true;      // foliage alpha casts dappled shadows
     this.shadowGenerator = csm;
+    this.applyQuality(quality.profile);
+    quality.onChange((q) => this.applyQuality(q));
 
     for (const mesh of arenaMap.shadowCasters) {
       csm.addShadowCaster(mesh, true);
@@ -94,7 +93,7 @@ export class Lighting {
 
   /** Photographed sky dome (same HDRI the lighting comes from). */
   private buildSky(scene: Scene) {
-    const size = isHighQuality ? 1024 : 512;
+    const size = quality.initial.skySize;
     const skyTex = new EquiRectangularCubeTexture("/assets/textures/sky/sky.jpg", scene, size);
     skyTex.coordinatesMode = Texture.SKYBOX_MODE;
 
@@ -115,6 +114,16 @@ export class Lighting {
     box.isPickable = false;
     box.applyFog = false;
     box.renderingGroupId = 0;
+  }
+
+  /** Shadow reach, cascades and filtering for a quality tier (map size is fixed at start). */
+  private applyQuality(q: QualityProfile) {
+    const csm = this.shadowGenerator;
+    if (csm.numCascades !== q.cascades) csm.numCascades = q.cascades;
+    csm.shadowMaxZ = q.shadowDistance;
+    csm.filteringQuality = q.shadowFilter === "high" ? CascadedShadowGenerator.QUALITY_HIGH
+      : q.shadowFilter === "medium" ? CascadedShadowGenerator.QUALITY_MEDIUM
+      : CascadedShadowGenerator.QUALITY_LOW;
   }
 
   addDynamicShadowCaster(mesh: AbstractMesh) {

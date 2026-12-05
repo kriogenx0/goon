@@ -3,6 +3,7 @@ import { Game } from "./Game";
 // Imported for its side effect: tags <body> with touch-mode so the menu adapts.
 import "./input/InputMode";
 import { canFullscreen, inIframe, isIOS, isStandalone } from "./ui/Fullscreen";
+import { setupQualityPicker } from "./ui/QualityPicker";
 
 // ── Error overlay ──────────────────────────────────────────────────────────────
 const errorLog = document.getElementById("error-log") as HTMLDivElement;
@@ -57,6 +58,7 @@ function setupIosHint() {
   document.body.classList.add("show-ios-hint");
 }
 setupIosHint();
+setupQualityPicker();
 
 async function main() {
   // Check for selected mode FIRST — before loading any heavy assets.

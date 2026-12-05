@@ -6,7 +6,7 @@ import "@babylonjs/loaders/glTF";
 import { ModelHub } from "./ModelHub";
 import { surface, plainPBR } from "../materials/Surfaces";
 import { createBevelBox } from "./Bevel";
-import { isHighQuality } from "./Quality";
+import { quality } from "./Quality";
 import {
   WORLD_SIZE, WALL_THICKNESS, BUILDINGS, getTerrainHeight,
   LAMP_POSITIONS, ROAD_RECTS, SIDEWALK_RECTS, ROAD_DASH_RECTS, SIDEWALK_TOP,
@@ -641,12 +641,14 @@ export class ArenaMap {
       const file = FILES[i % FILES.length];
       const inst = await hub.instantiate(file, {
         fit: { size: file.includes("wooden") ? 1.0 : 0.8, axis: "max", anchor: "ground" },
-        onMesh: (m) => { m.receiveShadows = true; m.isPickable = false; },
+        // Indoors: only seen from close by, through a door or window
+        instanced: { farAt: 15, hideAt: 60, receiveShadows: true },
+        onMesh: (m) => { m.isPickable = false; },
       });
       if (!inst) return;
       inst.root.position.set(c.x, c.y, c.z);
       inst.root.rotation.y = c.rot;
-      inst.root.freezeWorldMatrix();
+      inst.freeze();
     }));
   }
 
@@ -674,8 +676,9 @@ export class ArenaMap {
         rotation: isCar ? undefined : new Vector3(0, MODEL[c.kind as Exclude<CoverKind, "car">].yaw + c.variant * 0.6, 0),
         // Cars are fitted to their length, everything else to its height.
         fit: isCar ? { size: size.len, axis: "z", anchor: "ground" } : { size: size.h, axis: "y", anchor: "ground" },
+        // Cover stays visible at any range; only its detail drops.
+        instanced: { farAt: isCar ? 35 : 20, receiveShadows: true },
         onMesh: (m) => {
-          m.receiveShadows = true;
           onShadowCaster?.(m);
           this.shadowCasters.push(m as Mesh);
         },
@@ -684,7 +687,7 @@ export class ArenaMap {
       inst.root.name = `cover_${c.kind}_${i}`;
       inst.root.position.set(c.x, getTerrainHeight(c.x, c.z) + c.base, c.z);
       inst.root.rotation.y = c.rot;
-      inst.root.freezeWorldMatrix();
+      inst.freeze();
     }));
   }
 
@@ -739,8 +742,8 @@ export class ArenaMap {
         fit: file.includes("moss_set")
           ? { size: 4 * scale, axis: "max", anchor: "ground" }
           : { size: 1.6 * scale, axis: "max", anchor: "ground" },
+        instanced: { farAt: 25, receiveShadows: true },
         onMesh: (m) => {
-          m.receiveShadows = true;
           onShadowCaster?.(m);
           this.shadowCasters.push(m as Mesh);
           this.shadowReceivers.push(m as Mesh);
@@ -751,6 +754,7 @@ export class ArenaMap {
       // Sink slightly so rocks sit in the slope instead of floating on it.
       inst.root.position.set(x, getTerrainHeight(x, z) - 0.1 * scale, z);
       inst.root.rotation.y = rot;
+      inst.freeze();
     }));
   }
 
@@ -764,7 +768,7 @@ export class ArenaMap {
       "environment/trees/oak_medium.glb", "environment/trees/ash_large.glb",
     ];
     const half = WORLD_SIZE / 2;
-    const COUNT = isHighQuality ? 160 : 40;
+    const COUNT = quality.initial.forestTrees;
     const hub = ModelHub.get(scene);
     await keepFoliageAtDistance(hub, FILES);
     const placements: Matrix[][] = FILES.map(() => []);
@@ -791,7 +795,8 @@ export class ArenaMap {
     await Promise.all(FILES.map(async (file, fi) => {
       if (placements[fi].length === 0) return;
       // One template fitted to 1 m tall; each placement scales it to its height.
-      const inst = await hub.instantiate(file, { fit: { size: 1, axis: "y", anchor: "base" } });
+      // Never closer than ~12 m and mostly far off: the coarse LOD is plenty.
+      const inst = await hub.instantiate(file, { variant: "far", fit: { size: 1, axis: "y", anchor: "base" } });
       if (!inst) return;
       inst.root.computeWorldMatrix(true);
       for (const mesh of inst.meshes) {
@@ -816,7 +821,7 @@ export class ArenaMap {
     const FILES = ["environment/polyhaven/boulder_01.glb", "environment/polyhaven/rock_moss_set_02.glb"];
     const hub = ModelHub.get(scene);
     const half = WORLD_SIZE / 2;
-    const N = isHighQuality ? 24 : 8;
+    const N = quality.initial.bermRocks;
     await Promise.all(Array.from({ length: N }, async (_, i) => {
       const side = i % 4;
       const along = (hash2(i, 31) - 0.5) * (WORLD_SIZE + 40);
@@ -827,12 +832,13 @@ export class ArenaMap {
       const size = (file.includes("moss") ? 3 : 1.5) * (0.6 + hash2(i, 41) * 1.4);
       const inst = await hub.instantiate(file, {
         fit: { size, axis: "max", anchor: "ground" },
-        onMesh: (m) => { m.receiveShadows = true; m.isPickable = false; },
+        instanced: { farAt: 25, receiveShadows: true },
+        onMesh: (m) => { m.isPickable = false; },
       });
       if (!inst) return;
       inst.root.position.set(x, worldHeight(x, z) - size * 0.2, z);
       inst.root.rotation.y = hash2(i, 43) * Math.PI * 2;
-      inst.root.freezeWorldMatrix();
+      inst.freeze();
     }));
   }
 
@@ -856,13 +862,14 @@ export class ArenaMap {
       const height = 8 + (seed % 5); // 8–12 m
       const inst = await hub.instantiate(file, {
         fit: { size: height, axis: "y", anchor: "base" },
-        onMesh: (m) => { m.receiveShadows = true; onShadowCaster?.(m); },
+        instanced: { farAt: 45, receiveShadows: true },
+        onMesh: (m) => { onShadowCaster?.(m); },
       });
       if (!inst) return;
       inst.root.name = `tree_${tp.x}_${tp.z}`;
       inst.root.position.set(tp.x, getTerrainHeight(tp.x, tp.z), tp.z);
       inst.root.rotation.y = tp.rot;
-      inst.root.freezeWorldMatrix();
+      inst.freeze();
     }));
   }
 }

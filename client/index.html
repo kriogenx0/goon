@@ -82,6 +82,9 @@
     }
     .mode-btn:hover  { background: rgba(255,255,255,0.18); color: #fff; }
     .mode-btn.active { background: rgba(230,60,60,0.5); color: #fff; border-color: #e33; font-weight: bold; }
+    #qualityPicker { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center;
+      margin-top: 16px; font-size: 13px; color: #aaa; }
+    #qualityPicker .mode-btn { padding: 5px 12px; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -133,6 +136,13 @@
     <div id="touchTools">
       <button class="mode-btn active">Resume</button>
       <button id="btnMoveControls" class="mode-btn">Move controls</button>
+    </div>
+    <div id="qualityPicker" role="group" aria-label="Graphics quality">
+      <span>Graphics</span>
+      <button data-q="auto" class="mode-btn">Auto</button>
+      <button data-q="high" class="mode-btn">High</button>
+      <button data-q="medium" class="mode-btn">Medium</button>
+      <button data-q="low" class="mode-btn">Low</button>
     </div>
     <div id="iosHint"></div>
   </div>

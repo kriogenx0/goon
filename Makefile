@@ -45,7 +45,8 @@ assets:
 
 # Copy the models listed in client/modelhub.txt from the shared modelhub repo
 # into client/public/assets/modelhub/. Uses ../modelhub or $$MODELHUB_DIR if
-# present, otherwise clones it. Commit the result.
+# present, otherwise clones it, then builds the distance LODs of the heavy
+# models into client/public/assets/lod/ (scripts/lod/build-lods.mjs). Commit the result.
 models:
 	@bash scripts/sync-models.sh
 

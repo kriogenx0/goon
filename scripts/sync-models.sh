@@ -65,3 +65,7 @@ echo "$REV" > "$DEST/MODELHUB_VERSION"
 
 [ "$missing" -eq 0 ] || { echo "Some listed models are missing from modelhub."; exit 1; }
 echo "✓ modelhub models up to date ($REV)"
+
+# Game-ready LODs of the heavy models (client/public/assets/lod/)
+npm install --prefix "$ROOT/scripts/lod" --no-audit --no-fund --silent
+node "$ROOT/scripts/lod/build-lods.mjs"

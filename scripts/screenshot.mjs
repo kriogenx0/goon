@@ -8,7 +8,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 
-const URL_ = 'http://localhost:3000/';
+// Always the top tier: a software-rendered browser would make Auto step down.
+const URL_ = 'http://localhost:3000/?quality=high';
 const OUT = new URL('../client/public/dpg/', import.meta.url).pathname;
 
 // From the mode picker into a Team Deathmatch street, once the town and bots have loaded.

@@ -1,0 +1,15 @@
+{
+  "name": "goon-lod-tool",
+  "private": true,
+  "description": "Builds distance LODs of the heavy modelhub models (see build-lods.mjs). Kept out of the workspace so the game's install and Docker build don't pull in the glTF tooling.",
+  "type": "module",
+  "scripts": {
+    "build": "node build-lods.mjs"
+  },
+  "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^1.3.0"
+  }
+}

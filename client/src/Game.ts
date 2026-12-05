@@ -14,6 +14,7 @@ import { WeaponController } from "./weapons/WeaponController";
 import { audio } from "./scene/AudioEngine";
 import { KillCam } from "./scene/KillCam";
 import { Mesh } from "@babylonjs/core";
+import { AutoQuality } from "./scene/Quality";
 
 export class Game {
   private sceneManager!: SceneManager;
@@ -36,6 +37,9 @@ export class Game {
     const canvas = document.getElementById("renderCanvas") as unknown as HTMLCanvasElement;
     this.sceneManager = new SceneManager(canvas);
     const { engine, scene } = this.sceneManager;
+    // Nothing reacts to the pointer hovering over meshes (shots use their own
+    // ray), so skip the per-move pick through every mesh in the city.
+    scene.skipPointerMovePicking = true;
 
     this.inputManager = new InputManager(canvas);
 
@@ -216,8 +220,10 @@ export class Game {
     // Network sends are throttled separately at 20Hz.
     let netAccum = 0;
     const NET_INTERVAL = 1 / 20; // send inputs to server at 20 Hz
+    const autoQuality = new AutoQuality();
 
     engine.runRenderLoop(() => {
+      autoQuality.tick(engine.getDeltaTime());
       const frameDt = Math.min(engine.getDeltaTime() / 1000, 0.05); // cap at 50ms
       this.network.interpolateRemotePlayers(frameDt);
       this.hud.update();
