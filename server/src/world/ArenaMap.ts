@@ -1,7 +1,7 @@
 import { PhysicsWorld } from "./PhysicsWorld";
 import {
   WALL_THICKNESS, WORLD_SIZE, BUILDINGS, getTerrainHeight, TREE_POSITIONS, TREE_TRUNK_RADIUS, COVER_PROPS,
-  SIDEWALK_RECTS, SIDEWALK_TOP, buildTerrainHeightfield,
+  SIDEWALK_RECTS, SIDEWALK_TOP, buildTerrainHeightfield, poiColliderBoxes,
 } from "goon-shared";
 
 const CLIFF_H = 12;
@@ -85,6 +85,9 @@ export function buildArenaColliders(physics: PhysicsWorld) {
     const groundY = getTerrainHeight(tp.x, tp.z);
     physics.addStaticBox(tp.x, groundY + 2, tp.z, TREE_TRUNK_RADIUS * 2, 4, TREE_TRUNK_RADIUS * 2);
   }
+
+  // Points of interest: walls, floors, stairs, towers, containers, props, woods
+  for (const c of poiColliderBoxes(getTerrainHeight)) physics.addStaticBox(c.x, c.y, c.z, c.w, c.h, c.d);
 
   // Street cover: abandoned cars, barrels, crates, utility boxes, trash cans
   for (const c of COVER_PROPS) {

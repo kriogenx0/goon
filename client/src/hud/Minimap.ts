@@ -1,7 +1,7 @@
 import {
   AdvancedDynamicTexture, Image as GUIImage, Rectangle, Control, TextBlock,
 } from "@babylonjs/gui";
-import { BUILDINGS, STREETS, WORLD_SIZE } from "goon-shared";
+import { BUILDINGS, STREETS, WORLD_SIZE, STRUCTURE_BOXES, DIRT_ROADS, POIS } from "goon-shared";
 
 const VIEW_RADIUS = 70;
 const HALF_WORLD  = WORLD_SIZE / 2;
@@ -184,6 +184,67 @@ export class Minimap {
 
   // ── Full-map overlay ──────────────────────────────────────────────────────
 
+  private fmBase: HTMLCanvasElement | null = null;
+
+  private renderFullMapBase(S: number, wp: (x: number, z: number) => [number, number]): HTMLCanvasElement {
+    const canvas = document.createElement("canvas");
+    canvas.width = S; canvas.height = S;
+    const c = canvas.getContext("2d")!;
+    const px = (m: number) => (m / WORLD_SIZE) * S;
+    c.fillStyle = "#0c120c";
+    c.fillRect(0, 0, S, S);
+
+    // Country roads
+    c.strokeStyle = "rgba(92,84,66,1)";
+    c.lineCap = "round"; c.lineJoin = "round";
+    for (const r of DIRT_ROADS) {
+      c.lineWidth = Math.max(2, px(r.width));
+      c.beginPath();
+      r.points.forEach(([x, z], i) => { const [a, b] = wp(x, z); if (i === 0) c.moveTo(a, b); else c.lineTo(a, b); });
+      c.stroke();
+    }
+
+    // Streets
+    c.fillStyle = "rgba(55,62,55,1)";
+    for (const st of STREETS) {
+      const len = px(st.length), wid = px(st.width);
+      if (st.axis === "z") {
+        const [x] = wp(st.pos, 0);
+        c.fillRect(x - wid / 2, S / 2 - len / 2, wid, len);
+      } else {
+        const [, z] = wp(0, st.pos);
+        c.fillRect(S / 2 - len / 2, z - wid / 2, len, wid);
+      }
+    }
+
+    // Buildings and point-of-interest structures (walls, floors, roofs, containers)
+    c.fillStyle = "rgba(210,210,200,0.75)";
+    for (const b of BUILDINGS) {
+      const [x, z] = wp(b.x, b.z);
+      c.fillRect(x - px(b.w) / 2, z - px(b.d) / 2, px(b.w), px(b.d));
+    }
+    c.fillStyle = "rgba(200,196,184,0.45)";
+    for (const s of STRUCTURE_BOXES) {
+      if (s.mat === "hidden" || s.h < 0.5) continue;
+      const [x, z] = wp(s.x, s.z);
+      c.fillRect(x - px(s.w) / 2, z - px(s.d) / 2, Math.max(1, px(s.w)), Math.max(1, px(s.d)));
+    }
+
+    // Place names
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    for (const p of POIS) {
+      const [x, z] = wp(p.x, p.z);
+      const inTown = p.radius < 15;
+      c.font = inTown ? "bold 10px sans-serif" : "bold 12px sans-serif";
+      const y = p.label === "below" ? z + px(p.radius) + 7 : z - px(p.radius) - (inTown ? 7 : 8);
+      const label = p.name.toUpperCase();
+      c.lineWidth = 3; c.strokeStyle = "rgba(0,0,0,0.85)"; c.strokeText(label, x, Math.max(10, y));
+      c.fillStyle = p.tier === "high" ? "#ffcf6a" : "#e8e8e0"; c.fillText(label, x, Math.max(10, y));
+    }
+    return canvas;
+  }
+
   private renderFullMap() {
     const c = this.fmCtx;
     const S = FM;
@@ -194,31 +255,9 @@ export class Minimap {
     ];
 
     c.clearRect(0, 0, S, S);
-    c.fillStyle = "#0c120c";
-    c.fillRect(0, 0, S, S);
-
-    // Streets
-    c.fillStyle = "rgba(55,62,55,1)";
-    for (const st of STREETS) {
-      const len = (st.length / WORLD_SIZE) * S;
-      const wid = (st.width  / WORLD_SIZE) * S;
-      if (st.axis === "z") {
-        const [px] = wp(st.pos, 0);
-        c.fillRect(px - wid / 2, S / 2 - len / 2, wid, len);
-      } else {
-        const [, pz] = wp(0, st.pos);
-        c.fillRect(S / 2 - len / 2, pz - wid / 2, len, wid);
-      }
-    }
-
-    // Buildings
-    c.fillStyle = "rgba(210,210,200,0.75)";
-    for (const b of BUILDINGS) {
-      const [px, pz] = wp(b.x, b.z);
-      const pw = (b.w / WORLD_SIZE) * S;
-      const pd = (b.d / WORLD_SIZE) * S;
-      c.fillRect(px - pw / 2, pz - pd / 2, pw, pd);
-    }
+    // Streets, roads, buildings and place names never change: drawn once.
+    if (!this.fmBase) this.fmBase = this.renderFullMapBase(S, wp);
+    c.drawImage(this.fmBase, 0, 0);
 
     // Zone ring
     if (this.zoneRadius > 0) {

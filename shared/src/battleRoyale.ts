@@ -7,6 +7,7 @@
  */
 
 import { BUILDINGS } from "./map";
+import { POI_LOOT_SPOTS, STRUCTURE_BOXES, LootTier } from "./pois";
 import { WORLD_SIZE } from "./constants";
 import { WEAPONS, WeaponDef } from "./weapons";
 
@@ -218,7 +219,17 @@ export function effectiveMagCapacity(def: WeaponDef, attachmentMask: number): nu
 
 // ── Loot spots ───────────────────────────────────────────────────────────────
 
-export interface LootSpot { x: number; z: number; indoor: boolean }
+export interface LootSpot {
+  x: number; z: number; indoor: boolean;
+  /** Floor height for spots on upper floors, roofs and towers (terrain height when absent). */
+  y?: number;
+  tier?: LootTier;
+}
+
+/** Military-grade ground loot (Fort Kessler, Radio Hill): fewer commons, more rares. */
+export const HIGH_TIER_RARITY_WEIGHTS: Record<Rarity, number> = {
+  common: 12, uncommon: 30, rare: 34, epic: 20, legendary: 4,
+};
 
 /**
  * Where loot can appear: a few spots inside every building (most loot is
@@ -237,17 +248,27 @@ export function generateLootSpots(rng: Rng): LootSpot[] {
       });
     }
   }
-  // Outdoor scatter, avoiding building footprints
+  // Hand-placed spots in the points of interest (floors, roofs, towers, containers).
+  for (const s of POI_LOOT_SPOTS) spots.push({ x: s.x, z: s.z, y: s.y, indoor: true, tier: s.tier });
+  // Outdoor scatter, avoiding building footprints and structures
   const half = WORLD_SIZE / 2 - 15;
   let placed = 0;
   for (let attempt = 0; attempt < 400 && placed < 40; attempt++) {
     const x = (rng() * 2 - 1) * half;
     const z = (rng() * 2 - 1) * half;
-    if (isInsideBuilding(x, z, 1.5)) continue;
+    if (isInsideBuilding(x, z, 1.5) || insideStructure(x, z, 1)) continue;
     spots.push({ x, z, indoor: false });
     placed++;
   }
   return spots;
+}
+
+/** Is (x, z) within `pad` of any point-of-interest structure box? */
+export function insideStructure(x: number, z: number, pad = 0): boolean {
+  for (const s of STRUCTURE_BOXES) {
+    if (Math.abs(x - s.x) <= s.w / 2 + pad && Math.abs(z - s.z) <= s.d / 2 + pad) return true;
+  }
+  return false;
 }
 
 export function isInsideBuilding(x: number, z: number, pad = 0): boolean {

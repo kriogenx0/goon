@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import {
   PlayerSchema, PickupSchema, WEAPONS, MagazineSchema, WeaponDef,
-  PICKUP_RADIUS, WORLD_SIZE,
+  PICKUP_RADIUS, WORLD_SIZE, PLAYER_HEIGHT, HIGH_TIER_RARITY_WEIGHTS,
   grantWeapon, hasWeapon, getTerrainHeight,
   Rng, createRng, generateLootSpots, rollWeapon, getWeaponRarity,
   GROUND_RARITY_WEIGHTS, SUPPLY_DROP_RARITY_WEIGHTS,
@@ -68,6 +68,8 @@ export class PickupSystem {
         const dx = schema.x - pickup.x;
         const dz = schema.z - pickup.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
+        // Same floor only: loot upstairs can't be grabbed through the ceiling.
+        if (Math.abs(schema.y - PLAYER_HEIGHT / 2 - pickup.y) > 1.5) continue;
 
         // Weapons: ONLY collect via E key (interact) — no auto walk-over
         // Other pickups (ammo, healthkit, armor, magazine, attachments): auto-collect on proximity
@@ -207,11 +209,13 @@ export class PickupSystem {
 
     for (const spot of spots) {
       const roll = rng();
-      const weaponChance = spot.indoor ? 0.42 : 0.25;
+      const high = spot.tier === "high";
+      const weaponChance = high ? 0.55 : spot.indoor ? 0.42 : 0.25;
       const { x, z } = spot;
+      const first = pickups.length;
 
       if (roll < weaponChance) {
-        const def = rollWeapon(GROUND_RARITY_WEIGHTS, rng);
+        const def = rollWeapon(high ? HIGH_TIER_RARITY_WEIGHTS : GROUND_RARITY_WEIGHTS, rng);
         pickups.push(makeWeaponPickup(def, x, z, 0.4 + rng() * 0.6));
         if (def.category !== "explosive" || def.name === "rocketlauncher") {
           pickups.push(makeMagazinePickup(def, x + 0.6, z + 0.3, Math.ceil(def.magCapacity * (0.5 + rng() * 0.5))));
@@ -243,6 +247,14 @@ export class PickupSystem {
         pickups.push(makeAttachmentPickup(name, x, z));
       }
       // else: empty spot — not every room has something in it
+
+      // Spots on upper floors, roofs and towers sit on that floor, not the terrain.
+      if (spot.y !== undefined) {
+        for (let k = first; k < pickups.length; k++) {
+          const p = pickups[k];
+          p.y = spot.y + (p.y - getTerrainHeight(p.x, p.z));
+        }
+      }
     }
 
     return pickups;

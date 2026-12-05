@@ -56,3 +56,9 @@ environment/polyhaven/barrel_01.glb
 environment/polyhaven/wooden_crate_02.glb
 environment/polyhaven/utility_box_02.glb
 environment/polyhaven/metal_trash_can.glb
+
+# Points of interest: road barriers, shelving, tyres and jerrycans (Poly Haven, CC0)
+environment/polyhaven/concrete_road_barrier.glb
+environment/polyhaven/steel_frame_shelves_01.glb
+environment/polyhaven/old_tyre.glb
+environment/polyhaven/metal_jerrycan_green.glb

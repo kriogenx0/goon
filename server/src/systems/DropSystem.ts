@@ -10,6 +10,7 @@ import {
   PlayerSchema, RoomState, InputSnapshot, getTerrainHeight, PLAYER_HEIGHT, PLAYER_RADIUS, WORLD_SIZE,
   DROP_ALTITUDE, DROP_SHIP_SPEED, DROP_STATE, BUILDINGS, WALL_THICKNESS,
   FlightPath, Rng, createFlightPath, flightPathLength, pointOnFlightPath, glideVelocity,
+  structureTopAt,
 } from "goon-shared";
 
 export interface DropEntry {
@@ -105,9 +106,14 @@ export class DropSystem {
       s.z = Math.max(-edge, Math.min(edge, s.z));
       s.y -= fall * dt;
 
-      const groundY = getTerrainHeight(s.x, s.z) + PLAYER_HEIGHT / 2;
+      const terrainY = getTerrainHeight(s.x, s.z);
+      // Rooftops, towers and container stacks are landing spots too.
+      const roofY = structureTopAt(s.x, s.z, s.y - PLAYER_HEIGHT / 2 + 0.5);
+      const groundY = Math.max(terrainY, roofY) + PLAYER_HEIGHT / 2;
       if (s.y <= groundY) {
-        const spot = safeLandingSpot(s.x, s.z);
+        const spot = roofY > terrainY + 0.3
+          ? { x: s.x, y: roofY + PLAYER_HEIGHT / 2 + 0.05, z: s.z }
+          : safeLandingSpot(s.x, s.z);
         s.x = spot.x;
         s.z = spot.z;
         s.y = spot.y;

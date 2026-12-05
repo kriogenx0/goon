@@ -6,6 +6,7 @@
 
 import { BUILDINGS, STREETS } from "./map";
 import { SPAWN_POINTS } from "./constants";
+import { TERRAIN_PADS, LANDFORMS, SPECIAL_BLOCKS } from "./pois";
 
 export const LAKE_FLOOR = 0;
 export const WATER_Y    = -999;
@@ -20,6 +21,8 @@ export const TREE_POSITIONS: ReadonlyArray<{ readonly x: number; readonly z: num
   const out: Array<{ x: number; z: number; rot: number }> = [];
   for (const bx of blockCentres) {
     for (const bz of blockCentres) {
+      // The hotel and supermarket fill their blocks; the town square keeps its trees.
+      if (SPECIAL_BLOCKS.some(([sx, sz]) => sx === bx && sz === bz) && !(bx === -20 && bz === -20)) continue;
       const count = 2 + (Math.abs(bx + bz) % 3);
       const used = new Set<number>();
       for (let i = 0; i < count; i++) {
@@ -123,13 +126,37 @@ function streetFlatFactor(x: number, z: number): number {
   return min;
 }
 
+/** Hills and pits (Radio Hill, the quarry): flat top/floor, smooth flanks. */
+function landformHeight(x: number, z: number): number {
+  let h = 0;
+  for (const f of LANDFORMS) {
+    const d = Math.hypot(x - f.x, z - f.z);
+    if (d >= f.outer) continue;
+    h += f.height * (1 - smoothstep((d - f.inner) / (f.outer - f.inner)));
+  }
+  return h;
+}
+
+/** Graded lots under the points of interest: exactly pad.y inside, blending out. */
+function applyPads(x: number, z: number, h: number): number {
+  for (const p of TERRAIN_PADS) {
+    const dx = Math.max(0, Math.abs(x - p.x) - p.w / 2);
+    const dz = Math.max(0, Math.abs(z - p.z) - p.d / 2);
+    const d = Math.hypot(dx, dz);
+    if (d >= p.blend) continue;
+    const t = smoothstep(d / p.blend);
+    h = p.y + (h - p.y) * t;
+  }
+  return h;
+}
+
 /** Returns the terrain Y elevation at world position (x, z). */
 export function getTerrainHeight(x: number, z: number): number {
   const raw   = rawHillHeight(x, z);
   const bFlat = buildingFlatFactor(x, z);
   const sFlat = spawnFlatFactor(x, z);
   const rFlat = streetFlatFactor(x, z);
-  return raw * Math.min(bFlat, sFlat, rFlat);
+  return applyPads(x, z, raw * Math.min(bFlat, sFlat, rFlat) + landformHeight(x, z));
 }
 
 /**

@@ -127,7 +127,9 @@ describe("loot", () => {
     const spots = generateLootSpots(createRng(11));
     const indoor = spots.filter(s => s.indoor);
     expect(indoor.length).toBeGreaterThanOrEqual(BUILDINGS.length * 2);
-    for (const s of indoor) expect(isInsideBuilding(s.x, s.z)).toBe(true);
+    for (const s of indoor.filter(s => s.tier === undefined)) expect(isInsideBuilding(s.x, s.z)).toBe(true);
+    // Every point of interest gets hand-placed loot too.
+    expect(indoor.filter(s => s.tier !== undefined).length).toBeGreaterThan(50);
     for (const s of spots.filter(s => !s.indoor)) expect(isInsideBuilding(s.x, s.z, 1.5)).toBe(false);
   });
 

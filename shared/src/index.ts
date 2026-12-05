@@ -7,6 +7,7 @@ export * from "./weapons";
 export * from "./types";
 export * from "./map";
 export * from "./terrain";
+export * from "./pois";
 export * from "./battleRoyale";
 export * from "./movement";
 export type { Street } from "./map";

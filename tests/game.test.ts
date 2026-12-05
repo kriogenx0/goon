@@ -56,14 +56,16 @@ describe("terrain", () => {
     const max = Math.max(...heights);
     expect(max - min).toBeGreaterThan(0.3);
   });
-  it("max hill height is reasonable (< 10m)", () => {
-    let maxH = 0;
-    for (let x = -200; x <= 200; x += 20) {
-      for (let z = -200; z <= 200; z += 20) {
-        maxH = Math.max(maxH, Math.abs(getTerrainHeight(x, z)));
+  it("terrain stays within Radio Hill (16m) and the quarry pit (-9m), plus gentle rolling", () => {
+    let maxH = -Infinity, minH = Infinity;
+    for (let x = -200; x <= 200; x += 4) {
+      for (let z = -200; z <= 200; z += 4) {
+        const h = getTerrainHeight(x, z);
+        maxH = Math.max(maxH, h); minH = Math.min(minH, h);
       }
     }
-    expect(maxH).toBeLessThan(10);
+    expect(maxH).toBeLessThan(16 + 2.5);
+    expect(minH).toBeGreaterThan(-9 - 2.5);
   });
   it("WATER_Y is below ground so swimming never triggers", () => {
     expect(WATER_Y).toBeLessThan(0);

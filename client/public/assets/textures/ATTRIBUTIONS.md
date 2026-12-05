@@ -16,3 +16,7 @@ Textures are the 1k JPG sets, re-encoded: `albedo.jpg` (Diffuse),
 | `grey_roof_tiles` | https://polyhaven.com/a/grey_roof_tiles | Roofs |
 | `weathered_planks` | https://polyhaven.com/a/weathered_planks | Floors, doors, tables |
 | `sky` | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky (Greg Zaal, Jarod Guest) | `sky.jpg`: tonemapped sky dome (4096×2048, below-horizon faded to haze). `sky.env`: prefiltered image-based lighting baked from the 1k HDR, with the sun clipped out (it is a separate directional light) and the lower hemisphere replaced by ground bounce. |
+| `concrete_wall_008` | https://polyhaven.com/a/concrete_wall_008 | Points of interest: military base, bunkers, slabs, stairs |
+| `red_brick_03` | https://polyhaven.com/a/red_brick_03 | Points of interest: warehouse, supermarket, church |
+| `corrugated_iron_02` | https://polyhaven.com/a/corrugated_iron_02 | Shipping containers, hangar, barracks roofs, silos, barn roof |
+| `gravel_road` | https://polyhaven.com/a/gravel_road | Country roads, quarry floor, sandbags |

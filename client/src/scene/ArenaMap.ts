@@ -4,6 +4,7 @@ import {
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
 import { ModelHub } from "./ModelHub";
+import { Landmarks } from "./Landmarks";
 import { surface, plainPBR } from "../materials/Surfaces";
 import { createBevelBox } from "./Bevel";
 import { isHighQuality } from "./Quality";
@@ -128,6 +129,7 @@ export class ArenaMap {
       this.dressInteriors(this.scene),
       this.buildForestRing(this.scene),
       this.scatterBermRocks(this.scene),
+      new Landmarks(this.scene).build(onShadowCaster),
     ]);
   }
 

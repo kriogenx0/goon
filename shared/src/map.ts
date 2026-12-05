@@ -1,4 +1,5 @@
 import { CEILING_Y } from "./constants";
+import { SPECIAL_BLOCKS, POI_HOUSES } from "./pois";
 
 export interface Building {
   name: string;
@@ -17,23 +18,44 @@ export interface Building {
 // Each block has 4 houses (N/S/W/E faces), offset 10m from block centre.
 // Street edge is at 15m from block centre; house edge at 10+3=13m → 2m clearance.
 
-// Generate all 64 houses (16 blocks × 4 faces)
+// Houses on the ordinary town blocks (the town square, hotel and supermarket
+// blocks are built in pois.ts), with varied widths and the odd empty lot,
+// plus the farmhouse and woodland cabins out of town.
 function generateBuildings(): Building[] {
   const blockCentres = [-60, -20, 20, 60];
   const buildings: Building[] = [];
+  const rnd = (n: number) => {
+    let h = (n * 2654435761) >>> 0;
+    h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13;
+    return (h >>> 0) / 4294967296;
+  };
 
+  let n = 0;
   for (const bx of blockCentres) {
     for (const bz of blockCentres) {
+      if (SPECIAL_BLOCKS.some(([sx, sz]) => sx === bx && sz === bz)) continue;
       const tag = `${bx > 0 ? "+" : ""}${bx}_${bz > 0 ? "+" : ""}${bz}`;
-      buildings.push(
-        { name: `h${tag}_n`, x: bx,      z: bz - 10, w: 14, d: 6,  h: 2.5 },
-        { name: `h${tag}_s`, x: bx,      z: bz + 10, w: 14, d: 6,  h: 2.5 },
-        { name: `h${tag}_w`, x: bx - 10, z: bz,      w: 6,  d: 14, h: 2.5 },
-        { name: `h${tag}_e`, x: bx + 10, z: bz,      w: 6,  d: 14, h: 2.5 },
-      );
+      const empty = Math.floor(rnd(bx * 31 + bz * 7 + 5) * 9); // 0–3: one empty lot, else full block
+      const faces = [
+        { name: `h${tag}_n`, x: bx,      z: bz - 10, long: "w" },
+        { name: `h${tag}_s`, x: bx,      z: bz + 10, long: "w" },
+        { name: `h${tag}_w`, x: bx - 10, z: bz,      long: "d" },
+        { name: `h${tag}_e`, x: bx + 10, z: bz,      long: "d" },
+      ] as const;
+      faces.forEach((f, i) => {
+        n++;
+        if (i === empty) return;
+        const len = 10 + Math.round(rnd(n * 13 + 1) * 4); // 10–14 m
+        buildings.push({
+          name: f.name, x: f.x, z: f.z,
+          w: f.long === "w" ? len : 6, d: f.long === "w" ? 6 : len,
+          h: rnd(n * 17 + 3) < 0.3 ? 3.0 : 2.5,
+        });
+      });
     }
   }
 
+  for (const hs of POI_HOUSES) buildings.push({ ...hs });
   return buildings;
 }
 

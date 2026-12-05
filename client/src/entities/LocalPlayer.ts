@@ -5,7 +5,7 @@ import { InputSnapshot } from "goon-shared";
 import {
   GRAVITY, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED, RUN_SPEED, JUMP_FORCE,
   CROUCH_HEIGHT, EYE_HEIGHT_RATIO, SPAWN_POINTS, getTerrainHeight, WORLD_SIZE,
-  buildTerrainHeightfield, TREE_POSITIONS, TREE_TRUNK_RADIUS, COVER_PROPS, SIDEWALK_RECTS, SIDEWALK_TOP,
+  buildTerrainHeightfield, TREE_POSITIONS, TREE_TRUNK_RADIUS, COVER_PROPS, SIDEWALK_RECTS, SIDEWALK_TOP, poiColliderBoxes,
   wishDirection, accelerateHorizontal, MAX_FALL_SPEED, COYOTE_TIME, JUMP_BUFFER,
 } from "goon-shared";
 
@@ -78,6 +78,7 @@ export class LocalPlayer {
     for (const tp of TREE_POSITIONS) {
       fixedBox(tp.x, getTerrainHeight(tp.x, tp.z) + 2, tp.z, TREE_TRUNK_RADIUS * 2, 4, TREE_TRUNK_RADIUS * 2);
     }
+    for (const c of poiColliderBoxes(getTerrainHeight)) fixedBox(c.x, c.y, c.z, c.w, c.h, c.d);
     for (const c of COVER_PROPS) {
       fixedBox(c.x, getTerrainHeight(c.x, c.z) + c.base + c.h / 2, c.z, c.w, c.h, c.d);
     }

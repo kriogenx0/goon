@@ -1,6 +1,6 @@
 import {
   PlayerSchema, MagazineSchema, WEAPONS, SPAWN_POINTS, grantWeapon, WALK_SPEED, RUN_SPEED,
-  hasWeapon, BUILDINGS, COVER_PROPS,
+  hasWeapon, BUILDINGS, COVER_PROPS, STRUCTURE_BOXES, getTerrainHeight,
 } from "goon-shared";
 import type { InputSnapshot, PickupSchema } from "goon-shared";
 
@@ -297,8 +297,14 @@ function spawn_centre_z(id: string): number {
 
 type Box = { x: number; z: number; w: number; d: number };
 
-/** Houses plus the street cover bots should walk around (cars, roadblocks). */
-const OBSTACLES: Box[] = [...BUILDINGS, ...COVER_PROPS];
+/**
+ * Houses, street cover (cars, roadblocks) and the walls and big cover of the
+ * points of interest: anything standing on the ground and taller than a step.
+ */
+const OBSTACLES: Box[] = [
+  ...BUILDINGS, ...COVER_PROPS,
+  ...STRUCTURE_BOXES.filter(s => s.h > 0.8 && s.y - s.h / 2 < getTerrainHeight(s.x, s.z) + 0.5),
+];
 
 function buildingAt(x: number, z: number): typeof BUILDINGS[number] | null {
   for (const b of BUILDINGS) {
