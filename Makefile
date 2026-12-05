@@ -2,7 +2,7 @@
 
 # ── Local development ──────────────────────────────────────────────────────────
 
-.PHONY: dev build install setup clean assets models test test-browser test-browser-ui
+.PHONY: dev build install setup clean assets models test test-browser test-browser-ui screenshot
 
 test:
 	npm test
@@ -21,6 +21,11 @@ test-browser: install
 test-browser-ui: install
 	@mkdir -p tests/results
 	npx playwright test --config playwright.config.ts --ui
+
+# The in-game screenshot the danceparty.games lobby shows, served at /dpg/screenshot-{1280,640}.{webp,jpg}.
+# Joins a Team Deathmatch in headless Chromium and writes client/public/dpg/. Commit the four files.
+screenshot: install
+	node scripts/screenshot.mjs
 
 dev: install
 	@open http://localhost:3000 &
